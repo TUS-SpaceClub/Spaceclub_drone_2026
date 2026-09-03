@@ -1,44 +1,47 @@
 #include <Arduino.h>
 #include <ArduinoBLE.h>
-#include "src/common/mavlink.h" // MAVLinkライブラリ
+#include "src/common/mavlink.h"
 
-// BLE UARTサービスのUUID (Nordic UART Service)
-BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"); 
-// 送信用キャラクタリスティック (最大文字数を長めに確保)
-BLEStringCharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 50);
-
-// XIAO nRF52840のシリアルポート (TX: D6ピン, RX: D7ピン)
-#define RX_PIN D7
-#define TX_PIN D6
+// --- BLE通信の設定 ---
+BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+BLEStringCharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 20);
 
 void setup() {
   Serial.begin(115200);
-  
-  // FC用シリアル (MAVLink通信)
-  Serial1.begin(115200); // XIAOはピン指定不要で自動的にD6,D7になります
 
-  // BLEの初期化
+  // FC用シリアル通信 (XIAO nRF52840の D6:TX, D7:RX)
+  Serial1.begin(115200);
+
+  // --- LEDの初期化 ---
+  pinMode(LED_RED, OUTPUT);
+  pinMode(LED_GREEN, OUTPUT);
+  pinMode(LED_BLUE, OUTPUT);
+
+  // 一旦すべてのLEDを消灯（※XIAOの内蔵LEDはHIGHで消灯）
+  digitalWrite(LED_RED, HIGH);
+  digitalWrite(LED_GREEN, HIGH);
+  digitalWrite(LED_BLUE, HIGH);
+
+  // 初期状態を「赤色点灯（手動操縦モード）」にする（※LOWで点灯）
+  digitalWrite(LED_RED, LOW);
+
+  // --- BLEの初期化 ---
   if (!BLE.begin()) {
-    Serial.println("Starting BLE failed!");
+    Serial.println("BLE start failed!");
     while (1);
   }
 
-  // BLEの設定
-  BLE.setLocalName("Drone_XIAO_1"); // PCから見える名前
+  BLE.setLocalName("Drone_XIAO_1");
   BLE.setAdvertisedService(uartService);
   uartService.addCharacteristic(txChar);
   BLE.addService(uartService);
-  
-  // 接続待機を開始
   BLE.advertise();
 
-  Serial.println("XIAO nRF52840 Started. BLE Ready.");
-  Serial.println("Waiting for MAVLink LOCAL_POSITION_NED...");
+  Serial.println("XIAO nRF52840 Started. LED is RED. BLE Ready.");
 }
 
 void loop() {
-  // BLEの接続状態をチェック（接続維持に必要）
-  BLEDevice central = BLE.central();
+  BLE.poll();
 
   // FCからMAVLinkメッセージを受信
   while (Serial1.available() > 0) {
@@ -46,29 +49,25 @@ void loop() {
     mavlink_message_t msg;
     mavlink_status_t status;
     
-    // 1バイトずつパースしてメッセージが完成したかチェック
     if (mavlink_parse_char(MAVLINK_COMM_0, c, &msg, &status)) {
       
-      // LOCAL_POSITION_NED (メッセージID: 32) の処理
+      // LOCAL_POSITION_NED (位置情報: ID 32) をPCに飛ばす処理
       if (msg.msgid == MAVLINK_MSG_ID_LOCAL_POSITION_NED) {
         mavlink_local_position_ned_t pos;
         mavlink_msg_local_position_ned_decode(&msg, &pos);
         
-        float x = pos.x; 
-        float y = pos.y; 
-        float z = pos.z; 
-        
-        // CSV形式の文字列を作成
-        String output = String(millis()) + "," + String(x, 2) + "," + String(y, 2) + "," + String(-z, 2); 
-        
-        // USBシリアルに出力 (デバッグ用)
-        Serial.println(output);
+        String output = String(millis()) + "," + String(pos.x, 2) + "," + String(pos.y, 2) + "," + String(-pos.z, 2); 
 
-        // PC（スマホ等）がBLE接続されていればデータを送信
+        // PCがBluetooth接続している時だけデータを送信
+        BLEDevice central = BLE.central();
         if (central && central.connected()) {
           txChar.writeValue(output);
         }
       }
+      
+      // 今後ここに HEARTBEAT (ID 0) を受信した際の
+      // 「自動操縦モード（青色点滅）への切り替え」を追加します！
+      
     }
   }
 }
