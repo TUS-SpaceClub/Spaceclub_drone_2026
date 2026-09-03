@@ -1,14 +1,13 @@
 #include <Arduino.h>
 #include <ArduinoBLE.h>
-#include <Adafruit_NeoPixel.h>
+#include <FastLED.h>
 #include "src/common/mavlink.h"
 
 // --- 外部LED (WS2812B) の設定 ---
-#define LED_PIN    0 // XIAOの「D0」ピン
-#define LED_COUNT  1  // LEDの数
+#define LED_PIN     D0  // XIAOの「D0」ピン
+#define NUM_LEDS    1   // LEDの数
 
-// ※もし外部LEDが「赤」を指定して「緑」に光る場合は、ここの NEO_GRB を NEO_RGB に変更してください
-Adafruit_NeoPixel strip(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
+CRGB leds[NUM_LEDS];
 
 // --- BLE通信の設定 ---
 BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
@@ -35,19 +34,18 @@ void setup() {
   // 内蔵LEDを「赤」に点灯（LOWで点灯）
   digitalWrite(LED_RED, LOW);
 
-
   // ==========================================
   // ② 外部LED(WS2812B)の初期化と「赤色点灯」
   // ==========================================
-  strip.begin();
-  strip.setBrightness(100); // 明るさ (0〜255)
+  // FastLEDの初期化 (WS2812B, D0ピン, GRBの順序)
+  FastLED.addLeds<WS2812B, LED_PIN, GRB>(leds, NUM_LEDS);
+  FastLED.setBrightness(100);
   
-  // 外部LEDを「赤」に点灯 (Red, Green, Blue)
-  for(int i=0; i<strip.numPixels(); i++) {
-    strip.setPixelColor(i, strip.Color(255, 0, 0));
+  // 外部LEDを「赤」に点灯
+  for(int i=0; i<NUM_LEDS; i++) {
+    leds[i] = CRGB::Red;
   }
-  strip.show();
-
+  FastLED.show();
 
   // --- BLEの初期化 ---
   if (!BLE.begin()) {
@@ -61,7 +59,7 @@ void setup() {
   BLE.addService(uartService);
   BLE.advertise();
 
-  Serial.println("XIAO nRF52840 Started. LEDs are RED. BLE Ready.");
+  Serial.println("XIAO nRF52840 Started. LEDs are RED (FastLED). BLE Ready.");
 }
 
 void loop() {
