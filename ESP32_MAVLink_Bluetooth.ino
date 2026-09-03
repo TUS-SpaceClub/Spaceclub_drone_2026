@@ -4,11 +4,10 @@
 #include "src/common/mavlink.h"
 
 // --- 外部LED (WS2812B) の設定 ---
-// XIAOの「D0」ピンに接続
-#define LED_PIN    0 
-// 繋いでいるLEDの数（1個の場合は1）
-#define LED_COUNT  1  
+#define LED_PIN    0 // XIAOの「D0」ピン
+#define LED_COUNT  1  // LEDの数
 
+// ※もし外部LEDが「赤」を指定して「緑」に光る場合は、ここの NEO_GRB を NEO_RGB に変更してください
 Adafruit_NeoPixel strip(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // --- BLE通信の設定 ---
@@ -21,15 +20,34 @@ void setup() {
   // FC用シリアル通信 (XIAO nRF52840の D6:TX, D7:RX)
   Serial1.begin(115200);
 
-  // --- LEDの初期化 ---
+  // ==========================================
+  // ① 内蔵LEDの初期化と「赤色点灯」
+  // ==========================================
+  pinMode(LED_RED, OUTPUT);
+  pinMode(LED_GREEN, OUTPUT);
+  pinMode(LED_BLUE, OUTPUT);
+
+  // 一旦すべての内蔵LEDを消灯（HIGHで消灯）
+  digitalWrite(LED_RED, HIGH);
+  digitalWrite(LED_GREEN, HIGH);
+  digitalWrite(LED_BLUE, HIGH);
+
+  // 内蔵LEDを「赤」に点灯（LOWで点灯）
+  digitalWrite(LED_RED, LOW);
+
+
+  // ==========================================
+  // ② 外部LED(WS2812B)の初期化と「赤色点灯」
+  // ==========================================
   strip.begin();
   strip.setBrightness(100); // 明るさ (0〜255)
   
-  // 初期状態を「赤色点灯（手動操縦モード）」にする
+  // 外部LEDを「赤」に点灯 (Red, Green, Blue)
   for(int i=0; i<strip.numPixels(); i++) {
     strip.setPixelColor(i, strip.Color(255, 0, 0));
   }
-  strip.show(); // 色を反映
+  strip.show();
+
 
   // --- BLEの初期化 ---
   if (!BLE.begin()) {
@@ -43,7 +61,7 @@ void setup() {
   BLE.addService(uartService);
   BLE.advertise();
 
-  Serial.println("XIAO nRF52840 Started. WS2812B is RED. BLE Ready.");
+  Serial.println("XIAO nRF52840 Started. LEDs are RED. BLE Ready.");
 }
 
 void loop() {
@@ -70,10 +88,6 @@ void loop() {
           txChar.writeValue(output);
         }
       }
-      
-      // 今後ここに HEARTBEAT (ID 0) を受信した際の
-      // 「自動操縦モード（青色点滅）への切り替え」を追加します
-      
     }
   }
 }
