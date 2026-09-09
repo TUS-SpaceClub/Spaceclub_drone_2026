@@ -1,13 +1,13 @@
 #include <Arduino.h>
 #include <ArduinoBLE.h>
-#include <FastLED.h>
+#include <Adafruit_NeoPixel.h>
 #include "src/common/mavlink.h"
 
 // --- 外部LED (WS2812B) の設定 ---
 #define LED_PIN     D0  // XIAOの「D0」ピン
 #define NUM_LEDS    1   // LEDの数
 
-CRGB leds[NUM_LEDS];
+Adafruit_NeoPixel pixels(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // --- BLE通信の設定 ---
 BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
@@ -37,15 +37,14 @@ void setup() {
   // ==========================================
   // ② 外部LED(WS2812B)の初期化と「赤色点灯」
   // ==========================================
-  // FastLEDの初期化 (WS2812B, D0ピン, GRBの順序)
-  FastLED.addLeds<WS2812B, LED_PIN, GRB>(leds, NUM_LEDS);
-  FastLED.setBrightness(100);
+  pixels.begin();
+  pixels.setBrightness(100);
   
   // 外部LEDを「赤」に点灯
   for(int i=0; i<NUM_LEDS; i++) {
-    leds[i] = CRGB::Red;
+    pixels.setPixelColor(i, pixels.Color(255, 0, 0));
   }
-  FastLED.show();
+  pixels.show();
 
   // --- BLEの初期化 ---
   if (!BLE.begin()) {
@@ -59,11 +58,30 @@ void setup() {
   BLE.addService(uartService);
   BLE.advertise();
 
-  Serial.println("XIAO nRF52840 Started. LEDs are RED (FastLED). BLE Ready.");
+  Serial.println("XIAO nRF52840 Started. LEDs are RED (Adafruit_NeoPixel). BLE Ready.");
 }
 
 void loop() {
   BLE.poll();
+
+  // ==========================================
+  // 定期的なLEDの再点灯処理 (起動時の点灯失敗対策)
+  // ==========================================
+  static unsigned long lastLedUpdateTime = 0;
+  if (millis() - lastLedUpdateTime > 1000) {
+    lastLedUpdateTime = millis();
+    
+    // 内蔵LEDを「赤」に確実にするため定期的に送信
+    digitalWrite(LED_RED, LOW);
+    digitalWrite(LED_GREEN, HIGH);
+    digitalWrite(LED_BLUE, HIGH);
+    
+    // 外部LEDを「赤」に確実にするため定期的に送信
+    for(int i=0; i<NUM_LEDS; i++) {
+      pixels.setPixelColor(i, pixels.Color(255, 0, 0));
+    }
+    pixels.show();
+  }
 
   // FCからMAVLinkメッセージを受信
   while (Serial1.available() > 0) {
