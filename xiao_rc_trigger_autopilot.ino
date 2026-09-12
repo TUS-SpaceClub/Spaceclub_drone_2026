@@ -13,7 +13,6 @@ static const uint8_t XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
 static const uint32_t COPTER_MODE_STABILIZE = 0;
 static const uint32_t COPTER_MODE_ALT_HOLD = 2;
 static const uint32_t COPTER_MODE_GUIDED = 4;
-static const uint32_t COPTER_MODE_LAND = 9;
 
 // FLTMODE_CH=6 is used as both the normal flight-mode channel and the demo
 // trigger. Configure both the middle and lower switch positions as AltHold.
@@ -47,7 +46,10 @@ static const float DEMO_YAW_ANGLE_DEG = 35.0f;
 static const float DEMO_YAW_RATE_DEG_S = 7.0f;
 static const uint32_t DEMO_STAGE_MS = 5000;
 static const uint32_t DEMO_TOTAL_MS = 20000;
-static const uint32_t HOLD_TARGET_INTERVAL_MS = 500;
+static const uint32_t HOLD_TARGET_INTERVAL_MS = 100;
+static const float YAW_ENDPOINT_TOLERANCE_DEG = 12.0f;
+static const float MAX_POSITION_ERROR_M = 0.60f;
+static const float MAX_HEIGHT_ERROR_M = 0.40f;
 static const uint32_t GUIDED_MODE_TIMEOUT_MS = 5000;
 
 // Freshness, stick intervention and return-to-manual limits.
@@ -57,7 +59,7 @@ static const uint32_t RC_TIMEOUT_MS = 500;
 static const uint32_t BAD_SENSOR_GRACE_MS = 1500;
 static const uint16_t RC_OVERRIDE_THRESHOLD_US = 100;
 static const uint32_t RC_OVERRIDE_CONFIRM_MS = 100;
-static const uint32_t ALT_HOLD_RETRY_MS = 400;
+static const uint32_t ALT_HOLD_RETRY_MS = 1200;
 static const uint8_t ALT_HOLD_MAX_ATTEMPTS = 3;
 
 mavlink_message_t mavMessage;
@@ -67,6 +69,16 @@ uint8_t fcSystemId = 0;
 uint8_t fcComponentId = 0;
 uint8_t fcBaseMode = 0;
 uint32_t fcCustomMode = COPTER_MODE_STABILIZE;
+uint32_t heartbeatSequence = 0;
+uint32_t modeRequestSequence = 0;
+bool fcFailsafe = false;
+bool positionFinite = false;
+float actualYawRad = 0.0f;
+float initialYawRad = 0.0f;
+float targetYawRad = 0.0f;
+uint32_t lastAttitudeMs = 0;
+uint32_t lastAttitudeBootMs = 0;
+uint32_t lastPositionBootMs = 0;
 
 float localX = 0.0f;
 float localY = 0.0f;
@@ -120,7 +132,7 @@ enum class DemoState : uint8_t {
   WAIT_ALT_HOLD,
   COMPLETE,
   ABORTED,
-  LANDING
+  RETURN_FAILED
 };
 
 DemoState demoState = DemoState::IDLE;
@@ -164,9 +176,25 @@ bool rangeReady()
 
 bool sensorsReady()
 {
-  return fcFresh() && fresh(lastPositionMs, SENSOR_TIMEOUT_MS) &&
+  return fcFresh() && !fcFailsafe && positionFinite &&
+         fresh(lastPositionMs, SENSOR_TIMEOUT_MS) &&
          fresh(lastFlowMs, SENSOR_TIMEOUT_MS) &&
          flowQuality >= MIN_FLOW_QUALITY && rangeReady();
+}
+
+bool attitudeReady()
+{
+  return fresh(lastAttitudeMs, SENSOR_TIMEOUT_MS) && isfinite(actualYawRad);
+}
+
+float wrapAngle(float angle)
+{
+  return atan2f(sinf(angle), cosf(angle));
+}
+
+float yawErrorDeg()
+{
+  return wrapAngle(targetYawRad - actualYawRad) * 57.2957795f;
 }
 
 bool demoRunning()
@@ -219,6 +247,8 @@ void sendCommandLong(
   float p5 = 0, float p6 = 0, float p7 = 0)
 {
   if (fcSystemId == 0) return;
+  // This sketch never arms, takes off, lands, or directly drives motors.
+  if (command != MAV_CMD_DO_SET_MODE && command != MAV_CMD_SET_MESSAGE_INTERVAL) return;
 
   mavlink_message_t message;
   mavlink_msg_command_long_pack(
@@ -255,9 +285,10 @@ void requestTelemetry()
   requestMessageInterval(MAVLINK_MSG_ID_OPTICAL_FLOW, 200000);
   requestMessageInterval(MAVLINK_MSG_ID_DISTANCE_SENSOR, 200000);
   requestMessageInterval(MAVLINK_MSG_ID_RC_CHANNELS, 50000);
+  requestMessageInterval(MAVLINK_MSG_ID_ATTITUDE, 100000);
   lastTelemetryRequestMs = millis();
   telemetryRequested = true;
-  Serial.println("[REQUEST] position/flow/range 5Hz, RC 20Hz");
+  Serial.println("[REQUEST] position/flow/range 5Hz, RC 20Hz, attitude 10Hz");
 }
 
 void sendGuidedMode()
@@ -278,28 +309,23 @@ void sendAltHoldMode()
   );
 }
 
-void sendLandMode()
-{
-  sendCommandLong(MAV_CMD_NAV_LAND);
-  autonomousControlActive = false;
-  forceRedLed = true;
-  demoState = DemoState::LANDING;
-  stateStartedMs = millis();
-  Serial.println("[FAILSAFE] LAND requested because AltHold was not confirmed");
-}
-
 void sendHoldTarget()
 {
+  if (benchRun || !fcFresh() || !fcArmed() || !fcInGuided() ||
+      !rcFresh() || !sensorsReady() || !attitudeReady() ||
+      !autonomousControlActive || !demoMotionActive() || rcOverrideCandidateMs != 0) return;
   mavlink_message_t message;
-  const uint16_t positionOnlyMask = 3576;
+  // Position + absolute yaw together. Never resend position-only packets:
+  // Copter 4.7.1 resets AutoYaw when both yaw fields are ignored.
+  const uint16_t positionYawMask = 2552; // ignore velocity, acceleration, yaw rate
   mavlink_msg_set_position_target_local_ned_pack(
     XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &message,
     millis(), fcSystemId, fcComponentId,
-    MAV_FRAME_LOCAL_NED, positionOnlyMask,
+    MAV_FRAME_LOCAL_NED, positionYawMask,
     holdX, holdY, holdZ,
     0, 0, 0,
     0, 0, 0,
-    0, 0
+    targetYawRad, 0
   );
   writeMavlink(message);
   lastHoldTargetMs = millis();
@@ -311,17 +337,6 @@ void refreshHoldTarget()
       HOLD_TARGET_INTERVAL_MS) {
     sendHoldTarget();
   }
-}
-
-void sendRelativeYaw(float degrees, float direction)
-{
-  sendCommandLong(
-    MAV_CMD_CONDITION_YAW,
-    degrees,
-    DEMO_YAW_RATE_DEG_S,
-    direction,
-    1.0f
-  );
 }
 
 void setState(DemoState state, const char *label)
@@ -360,19 +375,29 @@ int8_t movedStickIndex()
 
 void beginAltHoldReturn(const char *reason)
 {
+  if (demoState == DemoState::WAIT_ALT_HOLD || demoState == DemoState::RETURN_FAILED) return;
+  autonomousControlActive = false;
+  triggerArmed = false;
+  triggerResetSinceMs = 0;
+  triggerHighSinceMs = 0;
   forceRedLed = true;
   renderedLedState = 255;
   updateLed();
   altHoldAttempts = 1;
   altHoldRequestMs = millis();
-  sendAltHoldMode();
+  modeRequestSequence = heartbeatSequence;
+  // Do not overwrite the FC's own radio/EKF failsafe mode.
+  if (fcFresh() && rcFresh() && !fcFailsafe &&
+      (fcInGuided() || fcCustomMode == COPTER_MODE_ALT_HOLD) &&
+      rcPwm[5] > MODE_SWITCH_STABILIZE_MAX_US) {
+    sendAltHoldMode();
+  }
   setState(DemoState::WAIT_ALT_HOLD, reason);
 }
 
 void evaluateStickIntervention()
 {
-  if (!demoMotionActive() || (!fcArmed() && !benchRun) ||
-      !autonomousControlActive) {
+  if (!(demoMotionActive() || demoState == DemoState::WAIT_GUIDED)) {
     rcOverrideCandidateMs = 0;
     return;
   }
@@ -408,13 +433,13 @@ bool startConditionsReady()
     Serial.println("[START REJECT] FC is not in AltHold");
     return false;
   }
-  if (!sensorsReady() || !rcFresh()) {
+  if (!sensorsReady() || !rcFresh() || !attitudeReady()) {
     Serial.println("[START REJECT] telemetry/sensor/RC is not ready");
     return false;
   }
   if (distanceCm < DEMO_MIN_ALTITUDE_CM ||
       distanceCm > DEMO_MAX_ALTITUDE_CM) {
-    Serial.println("[START REJECT] altitude must be 40-120cm");
+    Serial.println("[START REJECT] altitude must be 40-180cm");
     return false;
   }
   if (hypotf(velocityX, velocityY) > DEMO_MAX_HORIZONTAL_SPEED_M_S ||
@@ -435,7 +460,6 @@ void startDemoFromAltHoldSwitch()
   if (!startConditionsReady()) {
     autonomousControlActive = false;
     forceRedLed = true;
-    sendAltHoldMode();
     Serial.println("[START REJECT] staying in AltHold");
     return;
   }
@@ -443,11 +467,14 @@ void startDemoFromAltHoldSwitch()
   holdX = localX;
   holdY = localY;
   holdZ = localZ;
+  initialYawRad = actualYawRad;
+  targetYawRad = initialYawRad;
   lastHoldTargetMs = 0;
   unsafeSinceMs = 0;
   forceRedLed = false;
   benchRun = false;
   captureRcBaseline();
+  modeRequestSequence = heartbeatSequence;
   sendGuidedMode();
   setState(DemoState::WAIT_GUIDED, "RC6_TRIGGER_GUIDED");
 }
@@ -469,7 +496,6 @@ void startBenchFromAltHoldSwitch()
   if (!sensorsReady() || !rcFresh() || !probablyLanded()) {
     autonomousControlActive = false;
     forceRedLed = true;
-    sendAltHoldMode();
     Serial.println("[BENCH REJECT] sensors/RC/landed check failed");
     return;
   }
@@ -477,14 +503,21 @@ void startBenchFromAltHoldSwitch()
   benchRun = true;
   autonomousControlActive = false;
   forceRedLed = false;
+  unsafeSinceMs = 0;
   captureRcBaseline();
+  modeRequestSequence = heartbeatSequence;
   sendGuidedMode();
   setState(DemoState::WAIT_GUIDED, "BENCH_GUIDED");
 }
 
 void updateModeSwitchTrigger()
 {
-  if (!rcFresh() || demoRunning()) return;
+  if (!fcFresh() || fcFailsafe || !rcFresh() || demoRunning()) {
+    triggerHighSinceMs = 0;
+    triggerResetSinceMs = 0;
+    if (!fcFresh() || !rcFresh() || fcFailsafe) triggerArmed = false;
+    return;
+  }
 
   const uint16_t modePwm = rcPwm[MODE_SWITCH_CHANNEL - 1];
 
@@ -526,9 +559,7 @@ void updateModeSwitchTrigger()
 
 void evaluateModeSwitchIntervention()
 {
-  if (!demoRunning() ||
-      demoState == DemoState::WAIT_ALT_HOLD ||
-      demoState == DemoState::LANDING) {
+  if (!demoRunning() || !rcFresh()) {
     return;
   }
 
@@ -541,178 +572,201 @@ void evaluateModeSwitchIntervention()
     autonomousControlActive = false;
     forceRedLed = true;
     benchRun = false;
+    triggerArmed = false;
+    triggerResetSinceMs = 0;
     setState(DemoState::ABORTED, "MODE_SWITCH_STABILIZE");
     return;
   }
 
   // The middle position is AltHold. Request it immediately so the pilot does
   // not have to wait for the next FC heartbeat to cancel the demo.
-  beginAltHoldReturn("MODE_SWITCH_ALT_HOLD");
+  if (demoState != DemoState::WAIT_ALT_HOLD && demoState != DemoState::RETURN_FAILED)
+    beginAltHoldReturn("MODE_SWITCH_ALT_HOLD");
+}
+
+// Timed trajectory: 5s hold, 5s right ramp, 5s left ramp, 5s hold.
+// SET_POSITION_TARGET_LOCAL_NED has no COMMAND_ACK. Validate actual attitude;
+// mode ACKs are diagnostic, and only a new heartbeat confirms a mode change.
+bool yawEndpointReached(float desiredOffsetDeg, const char *label)
+{
+  const float goal = wrapAngle(initialYawRad + desiredOffsetDeg * 0.01745329252f);
+  const float error = wrapAngle(goal - actualYawRad) * 57.2957795f;
+  Serial.print("[YAW CHECK] "); Serial.print(label);
+  Serial.print(" error_deg="); Serial.println(error, 2);
+  if (!attitudeReady() || fabsf(error) > YAW_ENDPOINT_TOLERANCE_DEG) {
+    beginAltHoldReturn("YAW_NOT_REACHED_ALT_HOLD");
+    return false;
+  }
+  return true;
 }
 
 void updateDemo()
 {
   if (!demoRunning()) return;
+  evaluateModeSwitchIntervention();
+  if (!demoRunning()) return;
 
   const uint32_t nowMs = millis();
   const uint32_t stateElapsedMs = nowMs - stateStartedMs;
 
-  switch (demoState) {
-    case DemoState::WAIT_GUIDED:
-      if (!fcArmed() && !benchRun) {
-        autonomousControlActive = false;
-        forceRedLed = true;
-        setState(DemoState::ABORTED, "DISARMED");
-      } else if (fcInGuided()) {
-        autonomousControlActive = true;
-        if (benchRun) {
-          setState(DemoState::BENCH_ACTIVE, "BENCH_MOVE_STICK");
-        } else {
-          demoStartedMs = nowMs;
-          sendHoldTarget();
-          setState(DemoState::HOVER_FIRST, "HOVER_FIRST");
-        }
-      } else if (fcCustomMode != COPTER_MODE_ALT_HOLD) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if (stateElapsedMs >= GUIDED_MODE_TIMEOUT_MS) {
-        autonomousControlActive = false;
-        forceRedLed = true;
-        setState(DemoState::ABORTED, "GUIDED_TIMEOUT");
-      }
-      break;
-
-    case DemoState::BENCH_ACTIVE:
-      if (fcArmed()) {
-        beginAltHoldReturn("BENCH_ARMED_ABORT");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        benchRun = false;
-        setState(DemoState::COMPLETE, "BENCH_MANUAL_MODE");
-      }
-      break;
-
-    case DemoState::HOVER_FIRST:
-      refreshHoldTarget();
-      if (!fcArmed()) {
-        autonomousControlActive = false;
-        setState(DemoState::ABORTED, "DISARMED");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if (stateElapsedMs >= DEMO_STAGE_MS) {
-        sendRelativeYaw(DEMO_YAW_ANGLE_DEG, 1.0f);
-        setState(DemoState::TURN_RIGHT, "TURN_RIGHT");
-      }
-      break;
-
-    case DemoState::TURN_RIGHT:
-      refreshHoldTarget();
-      if (!fcArmed()) {
-        autonomousControlActive = false;
-        setState(DemoState::ABORTED, "DISARMED");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if (stateElapsedMs >= DEMO_STAGE_MS) {
-        sendRelativeYaw(DEMO_YAW_ANGLE_DEG, -1.0f);
-        setState(DemoState::TURN_LEFT, "TURN_LEFT");
-      }
-      break;
-
-    case DemoState::TURN_LEFT:
-      refreshHoldTarget();
-      if (!fcArmed()) {
-        autonomousControlActive = false;
-        setState(DemoState::ABORTED, "DISARMED");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if (stateElapsedMs >= DEMO_STAGE_MS) {
-        setState(DemoState::HOVER_FINAL, "HOVER_FINAL");
-      }
-      break;
-
-    case DemoState::HOVER_FINAL:
-      refreshHoldTarget();
-      if (!fcArmed()) {
-        autonomousControlActive = false;
-        setState(DemoState::ABORTED, "DISARMED");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if ((uint32_t)(nowMs - demoStartedMs) >= DEMO_TOTAL_MS) {
-        beginAltHoldReturn("DEMO_COMPLETE_ALT_HOLD");
-      }
-      break;
-
-    case DemoState::WAIT_ALT_HOLD:
-      if (!fcArmed() && !benchRun) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        setState(DemoState::COMPLETE, "COMPLETE_DISARMED");
-      } else if (fcCustomMode == COPTER_MODE_ALT_HOLD) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        benchRun = false;
-        setState(DemoState::COMPLETE, "ALT_HOLD_CONFIRMED");
-      } else if (!fcInGuided()) {
-        autonomousControlActive = false;
-        forceRedLed = false;
-        benchRun = false;
-        setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
-      } else if ((uint32_t)(nowMs - altHoldRequestMs) >= ALT_HOLD_RETRY_MS) {
-        if (altHoldAttempts < ALT_HOLD_MAX_ATTEMPTS) {
-          altHoldAttempts++;
-          altHoldRequestMs = nowMs;
-          sendAltHoldMode();
-          Serial.println("[DEMO] retrying AltHold");
-        } else {
-          sendLandMode();
-        }
-      }
-      break;
-
-    case DemoState::LANDING:
-      if (!fcArmed()) {
-        forceRedLed = false;
-        benchRun = false;
-        setState(DemoState::COMPLETE, "LAND_COMPLETE");
-      }
-      break;
-
-    case DemoState::IDLE:
-    case DemoState::COMPLETE:
-    case DemoState::ABORTED:
-      break;
+  // No control packets based on stale mode/arming data.
+  if (!fcFresh()) {
+    beginAltHoldReturn("FC_TIMEOUT");
+    return;
   }
+  if (fcFailsafe) {
+    autonomousControlActive = false;
+    forceRedLed = true;
+    triggerArmed = false;
+    benchRun = false;
+    setState(DemoState::RETURN_FAILED, "FC_FAILSAFE_PILOT_REQUIRED");
+    return;
+  }
+
+  if (demoState == DemoState::WAIT_ALT_HOLD ||
+      demoState == DemoState::RETURN_FAILED) {
+    if (heartbeatSequence != modeRequestSequence &&
+        fcCustomMode == COPTER_MODE_ALT_HOLD) {
+      autonomousControlActive = false;
+      benchRun = false;
+      forceRedLed = true;
+      setState(DemoState::COMPLETE, "ALT_HOLD_CONFIRMED");
+    } else if (heartbeatSequence != modeRequestSequence &&
+               !fcInGuided() && fcCustomMode != COPTER_MODE_ALT_HOLD) {
+      autonomousControlActive = false;
+      benchRun = false;
+      forceRedLed = true;
+      setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
+    } else if (demoState == DemoState::WAIT_ALT_HOLD &&
+               (uint32_t)(nowMs - altHoldRequestMs) >= ALT_HOLD_RETRY_MS) {
+      if (altHoldAttempts < ALT_HOLD_MAX_ATTEMPTS && rcFresh() &&
+          rcPwm[5] > MODE_SWITCH_STABILIZE_MAX_US) {
+        altHoldAttempts++;
+        altHoldRequestMs = nowMs;
+        sendAltHoldMode();
+        Serial.println("[DEMO] retrying AltHold; no LAND fallback");
+      } else {
+        setState(DemoState::RETURN_FAILED, "RETURN_UNCONFIRMED_PILOT_REQUIRED");
+      }
+    }
+    return;
+  }
+
+  // A known FC mode change overrides our demo. Do not re-enter Guided.
+  if (demoState != DemoState::WAIT_GUIDED && !fcInGuided()) {
+    autonomousControlActive = false;
+    forceRedLed = true;
+    benchRun = false;
+    setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
+    return;
+  }
+  if (benchRun && fcArmed()) {
+    beginAltHoldReturn("BENCH_ARMED_ABORT");
+    return;
+  }
+  if (!benchRun && !fcArmed()) {
+    beginAltHoldReturn("DISARMED");
+    return;
+  }
+
+  if (demoState == DemoState::WAIT_GUIDED) {
+    if (fcInGuided() && heartbeatSequence != modeRequestSequence) {
+      // Revalidate AFTER the potentially multi-second mode transition.
+      if (!sensorsReady() || !rcFresh() || (!benchRun && !attitudeReady())) {
+        beginAltHoldReturn("GUIDED_ADMISSION_LOST");
+        return;
+      }
+      if (!benchRun && (distanceCm < DEMO_MIN_ALTITUDE_CM ||
+          distanceCm > DEMO_MAX_ALTITUDE_CM ||
+          hypotf(velocityX, velocityY) > DEMO_MAX_HORIZONTAL_SPEED_M_S ||
+          fabsf(velocityZ) > DEMO_MAX_VERTICAL_SPEED_M_S)) {
+        beginAltHoldReturn("GUIDED_HOVER_LOST");
+        return;
+      }
+      autonomousControlActive = true;
+      if (benchRun) {
+        setState(DemoState::BENCH_ACTIVE, "BENCH_MOVE_STICK");
+      } else {
+        // Use the current pose, not a pre-switch snapshot that the pilot left.
+        holdX = localX; holdY = localY; holdZ = localZ;
+        initialYawRad = actualYawRad; targetYawRad = initialYawRad;
+        demoStartedMs = nowMs;
+        setState(DemoState::HOVER_FIRST, "HOVER_FIRST");
+        sendHoldTarget();
+      }
+    } else if (fcCustomMode != COPTER_MODE_ALT_HOLD && !fcInGuided()) {
+      autonomousControlActive = false;
+      forceRedLed = true;
+      setState(DemoState::ABORTED, "PILOT_MODE_OVERRIDE");
+    } else if (stateElapsedMs >= GUIDED_MODE_TIMEOUT_MS) {
+      beginAltHoldReturn("GUIDED_TIMEOUT");
+    }
+    return;
+  }
+  if (demoState == DemoState::BENCH_ACTIVE) return;
+
+  // Endpoint checks prevent an unmoving/wrong-way craft being called complete.
+  const uint32_t elapsed = nowMs - demoStartedMs;
+  if (demoState == DemoState::HOVER_FIRST && elapsed >= DEMO_STAGE_MS) {
+    if (!yawEndpointReached(0, "HOVER")) return;
+    setState(DemoState::TURN_RIGHT, "TURN_RIGHT");
+  }
+  if (demoState == DemoState::TURN_RIGHT && elapsed >= 2 * DEMO_STAGE_MS) {
+    if (!yawEndpointReached(DEMO_YAW_ANGLE_DEG, "RIGHT")) return;
+    setState(DemoState::TURN_LEFT, "TURN_LEFT");
+  }
+  if (demoState == DemoState::TURN_LEFT && elapsed >= 3 * DEMO_STAGE_MS) {
+    if (!yawEndpointReached(0, "LEFT")) return;
+    setState(DemoState::HOVER_FINAL, "HOVER_FINAL");
+  }
+  if (elapsed >= DEMO_TOTAL_MS) {
+    if (!yawEndpointReached(0, "FINAL")) return;
+    beginAltHoldReturn("DEMO_COMPLETE_ALT_HOLD");
+    return;
+  }
+
+  float offsetDeg = 0;
+  if (elapsed >= DEMO_STAGE_MS && elapsed < 2 * DEMO_STAGE_MS) {
+    offsetDeg = (elapsed - DEMO_STAGE_MS) * 0.001f * DEMO_YAW_RATE_DEG_S;
+  } else if (elapsed >= 2 * DEMO_STAGE_MS && elapsed < 3 * DEMO_STAGE_MS) {
+    offsetDeg = DEMO_YAW_ANGLE_DEG -
+                (elapsed - 2 * DEMO_STAGE_MS) * 0.001f * DEMO_YAW_RATE_DEG_S;
+  }
+  targetYawRad = wrapAngle(initialYawRad + offsetDeg * 0.01745329252f);
+  refreshHoldTarget();
 }
 
 void checkSensorFailsafe()
 {
-  if (!demoMotionActive() || !fcArmed() || !autonomousControlActive) {
+  if (!(demoMotionActive() || demoState == DemoState::WAIT_GUIDED)) {
     unsafeSinceMs = 0;
     return;
   }
-
-  if (sensorsReady() && rcFresh()) {
+  // Stale RC/heartbeat is never excused by the sensor-quality grace period.
+  if (!fcFresh() || !rcFresh() || fcFailsafe) {
+    beginAltHoldReturn("LINK_OR_FC_UNSAFE");
+    return;
+  }
+  if (!benchRun && !attitudeReady()) {
+    beginAltHoldReturn("ATTITUDE_UNSAFE");
+    return;
+  }
+  if (!benchRun && demoState != DemoState::WAIT_GUIDED && positionFinite) {
+    if (hypotf(localX - holdX, localY - holdY) > MAX_POSITION_ERROR_M ||
+        fabsf(localZ - holdZ) > MAX_HEIGHT_ERROR_M ||
+        (rangeReady() && (distanceCm < DEMO_MIN_ALTITUDE_CM ||
+                         distanceCm > DEMO_MAX_ALTITUDE_CM))) {
+      beginAltHoldReturn("POSITION_OR_HEIGHT_LIMIT");
+      return;
+    }
+  }
+  if (sensorsReady()) {
     unsafeSinceMs = 0;
     return;
   }
-
-  if (unsafeSinceMs == 0) {
-    unsafeSinceMs = millis();
-    return;
-  }
-
+  // Targets are already inhibited by sendHoldTarget while sensors are unsafe.
+  if (unsafeSinceMs == 0) unsafeSinceMs = millis();
   if ((uint32_t)(millis() - unsafeSinceMs) >= BAD_SENSOR_GRACE_MS) {
-    Serial.println("[FAILSAFE] sensor/RC data unsafe");
     beginAltHoldReturn("SENSOR_FAIL_ALT_HOLD");
   }
 }
@@ -741,17 +795,26 @@ void storeRcChannels(const mavlink_rc_channels_t &channels)
 
 void handleMavlink(const mavlink_message_t &message)
 {
+  if (message.msgid != MAVLINK_MSG_ID_HEARTBEAT &&
+      (fcSystemId == 0 || message.sysid != fcSystemId ||
+       message.compid != fcComponentId)) return;
   switch (message.msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT: {
       mavlink_heartbeat_t heartbeat;
       mavlink_msg_heartbeat_decode(&message, &heartbeat);
-      if (heartbeat.autopilot != MAV_AUTOPILOT_ARDUPILOTMEGA) return;
+      if (heartbeat.autopilot != MAV_AUTOPILOT_ARDUPILOTMEGA ||
+          message.compid != MAV_COMP_ID_AUTOPILOT1) return;
+      if (fcSystemId != 0 && message.sysid != fcSystemId) return;
 
       fcSystemId = message.sysid;
       fcComponentId = message.compid;
       fcBaseMode = heartbeat.base_mode;
       fcCustomMode = heartbeat.custom_mode;
       lastHeartbeatMs = millis();
+      heartbeatSequence++;
+      fcFailsafe = heartbeat.system_status == MAV_STATE_CRITICAL ||
+                   heartbeat.system_status == MAV_STATE_EMERGENCY ||
+                   heartbeat.system_status == MAV_STATE_FLIGHT_TERMINATION;
 
       if (!telemetryRequested ||
           (uint32_t)(millis() - lastTelemetryRequestMs) >= 10000) {
@@ -764,6 +827,12 @@ void handleMavlink(const mavlink_message_t &message)
       if (fcSystemId != 0 && message.sysid != fcSystemId) return;
       mavlink_local_position_ned_t position;
       mavlink_msg_local_position_ned_decode(&message, &position);
+      positionFinite = isfinite(position.x) && isfinite(position.y) &&
+        isfinite(position.z) && isfinite(position.vx) &&
+        isfinite(position.vy) && isfinite(position.vz);
+      if (!positionFinite) { lastPositionMs = 0; return; }
+      if (lastPositionMs && position.time_boot_ms == lastPositionBootMs) return;
+      lastPositionBootMs = position.time_boot_ms;
       localX = position.x;
       localY = position.y;
       localZ = position.z;
@@ -771,6 +840,17 @@ void handleMavlink(const mavlink_message_t &message)
       velocityY = position.vy;
       velocityZ = position.vz;
       lastPositionMs = millis();
+      break;
+    }
+
+    case MAVLINK_MSG_ID_ATTITUDE: {
+      mavlink_attitude_t attitude;
+      mavlink_msg_attitude_decode(&message, &attitude);
+      if (!isfinite(attitude.yaw)) { lastAttitudeMs = 0; return; }
+      if (lastAttitudeMs && attitude.time_boot_ms == lastAttitudeBootMs) return;
+      lastAttitudeBootMs = attitude.time_boot_ms;
+      actualYawRad = wrapAngle(attitude.yaw);
+      lastAttitudeMs = millis();
       break;
     }
 
@@ -810,10 +890,19 @@ void handleMavlink(const mavlink_message_t &message)
     case MAVLINK_MSG_ID_COMMAND_ACK: {
       mavlink_command_ack_t ack;
       mavlink_msg_command_ack_decode(&message, &ack);
+      if ((ack.target_system && ack.target_system != XIAO_SYSTEM_ID) ||
+          (ack.target_component && ack.target_component != XIAO_COMPONENT_ID)) return;
       Serial.print("[ACK] command=");
       Serial.print(ack.command);
       Serial.print(" result=");
       Serial.println(ack.result);
+      if (ack.command == MAV_CMD_DO_SET_MODE &&
+          ack.result != MAV_RESULT_ACCEPTED && ack.result != MAV_RESULT_IN_PROGRESS) {
+        if (demoState == DemoState::WAIT_GUIDED)
+          beginAltHoldReturn("GUIDED_REJECTED");
+        else if (demoState == DemoState::WAIT_ALT_HOLD)
+          Serial.println("[MODE] return rejected; pilot may select Stabilize");
+      }
       break;
     }
 
@@ -832,6 +921,7 @@ void handleMavlink(const mavlink_message_t &message)
 
 void printStatus()
 {
+  if (!Serial) return;
   Serial.print("[STATUS] mode=");
   Serial.print(fcCustomMode);
   Serial.print(" armed=");
@@ -845,7 +935,16 @@ void printStatus()
   Serial.print(" trigger=");
   Serial.print(triggerArmed ? "ready" : "locked");
   Serial.print(" demo=");
-  Serial.println(demoRunning() ? "running" : "idle");
+  Serial.print(demoRunning() ? "running" : "idle");
+  Serial.print(" state="); Serial.print((uint8_t)demoState);
+  Serial.print(" fc_fresh="); Serial.print(fcFresh());
+  Serial.print(" yaw_actual_deg=");
+  if (attitudeReady()) Serial.print(actualYawRad * 57.2957795f, 2);
+  else Serial.print("NA");
+  Serial.print(" yaw_target_deg="); Serial.print(targetYawRad * 57.2957795f, 2);
+  Serial.print(" yaw_error_deg=");
+  if (attitudeReady()) Serial.println(yawErrorDeg(), 2);
+  else Serial.println("NA");
 }
 
 void setup()
@@ -866,16 +965,18 @@ void setup()
   Serial1.begin(FC_BAUD_RATE);
 
   Serial.println();
-  Serial.println("XIAO RC-switch hands-off demo started.");
+  Serial.println("XIAO RC-switch hands-off demo v2 POSITION_YAW started.");
   Serial.println("PC/BLE is not required during flight.");
   Serial.println("FLTMODE_CH=6, middle=AltHold, lower=AltHold trigger required.");
   Serial.println("AltHold hover -> lower RC6 trigger -> Guided 20s -> AltHold.");
-  Serial.println("Stick intervention -> immediate AltHold and red LED.");
+  Serial.println("Stick >=100us for 100ms -> AltHold request and red LED, including mode wait.");
+  Serial.println("Position + yaw targets at 10Hz; no CONDITION_YAW ACK 115 expected.");
+  Serial.println("No automatic ARM/TAKEOFF/LAND. RETURN_UNCONFIRMED requires pilot takeover.");
 }
 
 void loop()
 {
-  while (Serial1.available() > 0) {
+  for (uint16_t bytes = 0; bytes < 512 && Serial1.available() > 0; bytes++) {
     const uint8_t value = Serial1.read();
     if (mavlink_parse_char(
           MAVLINK_COMM_0, value, &mavMessage, &mavStatus)) {
@@ -896,6 +997,7 @@ void loop()
   }
 
   updateModeSwitchTrigger();
+  evaluateModeSwitchIntervention();
   checkSensorFailsafe();
   updateDemo();
   updateLed();
