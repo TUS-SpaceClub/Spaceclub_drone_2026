@@ -58,9 +58,11 @@ static const uint32_t SENSOR_TIMEOUT_MS = 1000;
 static const uint32_t RC_TIMEOUT_MS = 500;
 static const uint32_t BAD_SENSOR_GRACE_MS = 1500;
 // CH1-CH4 must move at least this far from the values captured when the
-// hands-off sequence starts. 100 us rejects ordinary receiver jitter while
-// still allowing takeover within one RC_CHANNELS update (normally about 50 ms).
-static const uint16_t RC_OVERRIDE_THRESHOLD_US = 100;
+// hands-off sequence starts. Require the displacement for 100 ms so one noisy
+// RC sample cannot cancel the test, while pilot takeover remains effectively
+// immediate (normally 100-150 ms at the requested 20 Hz RC update rate).
+static const uint16_t RC_OVERRIDE_THRESHOLD_US = 120;
+static const uint32_t RC_OVERRIDE_CONFIRM_MS = 100;
 static const uint32_t ALT_HOLD_RETRY_MS = 1200;
 static const uint8_t ALT_HOLD_MAX_ATTEMPTS = 3;
 
@@ -414,7 +416,15 @@ void evaluateStickIntervention()
     return;
   }
 
-  // Immediate pilot takeover. Stop further target packets first, force the
+  const uint32_t nowMs = millis();
+  if (rcOverrideCandidateMs == 0) {
+    rcOverrideCandidateMs = nowMs;
+    return;
+  }
+  if ((uint32_t)(nowMs - rcOverrideCandidateMs) <
+      RC_OVERRIDE_CONFIRM_MS) return;
+
+  // Confirmed pilot takeover. Stop further target packets first, force the
   // status LED red, then request AltHold from the FC. Mode confirmation is
   // still checked from a later FC heartbeat by updateDemo().
   autonomousControlActive = false;
@@ -497,21 +507,22 @@ void startBenchFromAltHoldSwitch()
   triggerResetSinceMs = 0;
   triggerHighSinceMs = 0;
 
-  if (!sensorsReady() || !rcFresh() || !probablyLanded()) {
+  if (!fcFresh() || !rcFresh() || fcFailsafe || !probablyLanded()) {
     autonomousControlActive = false;
     forceRedLed = true;
-    Serial.println("[BENCH REJECT] sensors/RC/landed check failed");
+    Serial.println("[BENCH REJECT] FC/RC/landed check failed");
     return;
   }
 
+  // DISARMED bench test: do not request Guided. Keep the lower-switch LED
+  // indication active until CH1-CH4 is deliberately moved. This isolates the
+  // stick-abort/LED logic from flight-mode and optical-flow admission checks.
   benchRun = true;
-  autonomousControlActive = false;
+  autonomousControlActive = true;
   forceRedLed = false;
   unsafeSinceMs = 0;
   captureRcBaseline();
-  modeRequestSequence = heartbeatSequence;
-  sendGuidedMode();
-  setState(DemoState::WAIT_GUIDED, "BENCH_GUIDED");
+  setState(DemoState::BENCH_ACTIVE, "BENCH_LED_TEST_MOVE_CH1_TO_CH4");
 }
 
 void updateModeSwitchTrigger()
@@ -657,7 +668,7 @@ void updateDemo()
   }
 
   // A known FC mode change overrides our demo. Do not re-enter Guided.
-  if (demoState != DemoState::WAIT_GUIDED && !fcInGuided()) {
+  if (!benchRun && demoState != DemoState::WAIT_GUIDED && !fcInGuided()) {
     autonomousControlActive = false;
     forceRedLed = true;
     benchRun = false;
@@ -749,6 +760,12 @@ void checkSensorFailsafe()
   // Stale RC/heartbeat is never excused by the sensor-quality grace period.
   if (!fcFresh() || !rcFresh() || fcFailsafe) {
     beginAltHoldReturn("LINK_OR_FC_UNSAFE");
+    return;
+  }
+  // The disarmed bench test validates only RC takeover, LED indication and
+  // the AltHold request path. Do not end it because flight sensors are stale.
+  if (benchRun) {
+    unsafeSinceMs = 0;
     return;
   }
   if (!benchRun && !attitudeReady()) {
@@ -983,7 +1000,8 @@ void setup()
   Serial.println("PC/BLE is not required during flight.");
   Serial.println("FLTMODE_CH=6, middle=AltHold, lower=AltHold trigger required.");
   Serial.println("AltHold hover -> lower RC6 trigger -> Guided 20s -> AltHold.");
-  Serial.println("Any CH1-CH4 movement >=100us -> immediate AltHold request and red LED.");
+  Serial.println("CH1-CH4 movement >=120us for 100ms -> AltHold request and red LED.");
+  Serial.println("When DISARMED, lower RC6 starts a persistent LED/stick-abort bench test without Guided.");
   Serial.println("Position + yaw targets at 10Hz; no CONDITION_YAW ACK 115 expected.");
   Serial.println("No automatic ARM/TAKEOFF/LAND. RETURN_UNCONFIRMED requires pilot takeover.");
 }
