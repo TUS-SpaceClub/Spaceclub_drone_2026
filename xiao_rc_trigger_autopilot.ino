@@ -32,6 +32,7 @@ static const uint32_t MODE_SWITCH_TRIGGER_CONFIRM_MS = 1000;
 static const uint8_t STATUS_LED_PIN = D0;
 static const uint8_t STATUS_LED_BRIGHTNESS = 100;
 static const uint32_t LED_HALF_PERIOD_MS = 250;
+static const uint32_t LED_REFRESH_INTERVAL_MS = 500;
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // Demo admission limits.
@@ -120,6 +121,8 @@ bool forceRedLed = false;
 bool benchRun = false;
 uint8_t altHoldAttempts = 0;
 uint8_t renderedLedState = 255;
+uint8_t renderedLedMode = 255;
+uint32_t lastLedWriteMs = 0;
 
 enum class DemoState : uint8_t {
   IDLE,
@@ -216,13 +219,28 @@ bool demoMotionActive()
 void updateLed()
 {
   uint8_t desiredState = 1; // solid red
-  if (!forceRedLed && autonomousControlActive && fcFresh() && fcInGuided()) {
+  const bool greenBlinkMode =
+    !forceRedLed && autonomousControlActive && fcFresh() && fcInGuided();
+  if (greenBlinkMode) {
     const bool greenOn = ((millis() / LED_HALF_PERIOD_MS) % 2U) == 0U;
     desiredState = greenOn ? 2 : 0;
   }
 
-  if (desiredState == renderedLedState) return;
+  const uint8_t desiredMode = greenBlinkMode ? 1 : 0;
+  if (desiredMode != renderedLedMode) {
+    renderedLedMode = desiredMode;
+    if (Serial) {
+      Serial.println(greenBlinkMode ?
+        "[LED] GREEN_BLINK_2HZ" : "[LED] RED_SOLID");
+    }
+  }
+
+  // Refresh even when the colour is unchanged. A WS2812B can miss a frame
+  // during power-up or electrical noise; without a retry red could stay dark.
+  if (desiredState == renderedLedState &&
+      (uint32_t)(millis() - lastLedWriteMs) < LED_REFRESH_INTERVAL_MS) return;
   renderedLedState = desiredState;
+  lastLedWriteMs = millis();
 
   if (desiredState == 1) {
     statusLed.setPixelColor(0, statusLed.Color(255, 0, 0));
@@ -382,6 +400,7 @@ void beginAltHoldReturn(const char *reason)
   triggerHighSinceMs = 0;
   forceRedLed = true;
   renderedLedState = 255;
+  renderedLedMode = 255;
   updateLed();
   altHoldAttempts = 1;
   altHoldRequestMs = millis();
