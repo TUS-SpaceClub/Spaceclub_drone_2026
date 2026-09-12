@@ -57,8 +57,10 @@ static const uint32_t HEARTBEAT_TIMEOUT_MS = 2500;
 static const uint32_t SENSOR_TIMEOUT_MS = 1000;
 static const uint32_t RC_TIMEOUT_MS = 500;
 static const uint32_t BAD_SENSOR_GRACE_MS = 1500;
+// CH1-CH4 must move at least this far from the values captured when the
+// hands-off sequence starts. 100 us rejects ordinary receiver jitter while
+// still allowing takeover within one RC_CHANNELS update (normally about 50 ms).
 static const uint16_t RC_OVERRIDE_THRESHOLD_US = 100;
-static const uint32_t RC_OVERRIDE_CONFIRM_MS = 100;
 static const uint32_t ALT_HOLD_RETRY_MS = 1200;
 static const uint8_t ALT_HOLD_MAX_ATTEMPTS = 3;
 
@@ -217,8 +219,9 @@ void updateLed()
 {
   // RC6 upper and middle: solid red.
   // RC6 lower (>=1750 us): green, 250 ms on / 250 ms off = 2 Hz.
+  // A stick takeover or safety abort overrides RC6 and forces solid red.
   uint8_t desiredState = 1;
-  if (rcFresh() &&
+  if (!forceRedLed && rcFresh() &&
       rcPwm[MODE_SWITCH_CHANNEL - 1] >= MODE_SWITCH_TRIGGER_MIN_US) {
     const bool greenOn = ((millis() / LED_HALF_PERIOD_MS) % 2U) == 0U;
     desiredState = greenOn ? 2 : 0;
@@ -411,19 +414,17 @@ void evaluateStickIntervention()
     return;
   }
 
-  const uint32_t nowMs = millis();
-  if (rcOverrideCandidateMs == 0) {
-    rcOverrideCandidateMs = nowMs;
-    return;
-  }
-
-  if ((uint32_t)(nowMs - rcOverrideCandidateMs) >=
-      RC_OVERRIDE_CONFIRM_MS) {
-    Serial.print("[RC OVERRIDE] CH");
-    Serial.print(movedIndex + 1);
-    Serial.println(" moved");
-    beginAltHoldReturn("RC_OVERRIDE_ALT_HOLD");
-  }
+  // Immediate pilot takeover. Stop further target packets first, force the
+  // status LED red, then request AltHold from the FC. Mode confirmation is
+  // still checked from a later FC heartbeat by updateDemo().
+  autonomousControlActive = false;
+  forceRedLed = true;
+  renderedLedState = 255;
+  updateLed();
+  Serial.print("[RC OVERRIDE] CH");
+  Serial.print(movedIndex + 1);
+  Serial.println(" moved -> requesting AltHold");
+  beginAltHoldReturn("RC_OVERRIDE_ALT_HOLD");
 }
 
 bool startConditionsReady()
@@ -982,7 +983,7 @@ void setup()
   Serial.println("PC/BLE is not required during flight.");
   Serial.println("FLTMODE_CH=6, middle=AltHold, lower=AltHold trigger required.");
   Serial.println("AltHold hover -> lower RC6 trigger -> Guided 20s -> AltHold.");
-  Serial.println("Stick >=100us for 100ms -> AltHold request and red LED, including mode wait.");
+  Serial.println("Any CH1-CH4 movement >=100us -> immediate AltHold request and red LED.");
   Serial.println("Position + yaw targets at 10Hz; no CONDITION_YAW ACK 115 expected.");
   Serial.println("No automatic ARM/TAKEOFF/LAND. RETURN_UNCONFIRMED requires pilot takeover.");
 }
