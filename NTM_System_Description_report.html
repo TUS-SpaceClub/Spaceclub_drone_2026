@@ -105,7 +105,7 @@
     <tr><td>高度推定</td><td>FC内蔵気圧センサー＋IMU／EKF3</td><td><code>EK3_SRC1_POSZ=1</code>として気圧高度を鉛直位置源に使用　開始時のEKFローカルZを飛行中の目標高度として保持</td></tr>
     <tr><td>状態表示</td><td>WS2812B、XIAO D0</td><td>手動時は赤色常時点灯、自動制御成立中は緑色2Hz点滅</td></tr>
     <tr><td>受信機</td><td>Futaba R2000SBM</td><td>S.BUSで操縦入力をFCへ送信　XIAOはFCが配信するRC_CHANNELSを監視して手動介入を検出</td></tr>
-    <tr><td>推進系</td><td>T-Hobby F2203.5 2850KV／BLHeli_S 4-in-1 ESC</td><td>FCからDShot300で制御</td></tr>
+    <tr><td>推進系</td><td>T-Hobby F2203.5 2850KV／BLHeli_S 4-in-1 ESC</td><td>FCからPWMで制御</td></tr>
     <tr><td>バッテリー</td><td>Kypom K6 7.4V 950mAh</td><td>2S LiPo</td></tr>
   </tbody>
 </table>
@@ -185,18 +185,16 @@
 
 <p>水平速度の推定にはPMW3901のオプティカルフローを使用する。オプティカルフローの出力は対地高度によって縮尺が変化するため、VL53L0Xの測距値を速度換算に用いる。得られた水平速度はFCのIMU情報とともにEKF3へ入力され、相対的な水平位置の推定に使用される。</p>
 
-<p>鉛直位置の推定にはFCの気圧センサーを使用する設定とする。競技会場の床面には障害物があるため、床面までの距離を一定にする制御は行わない。自動飛行開始時の<code>LOCAL_POSITION_NED.z</code>を保存し、飛行中の目標値として維持する。</p>
+<p>鉛直位置は、FCが気圧センサーを主な入力としてIMU情報とともに推定する。手動のAltHoldでは、LiDARの有効測距範囲内で床面への地表追従を行う。自動飛行では、気圧センサーを主な入力としてIMU情報とともに推定した開始時の高度を、XIAOが目標値としてFCへ送信し、その高度を維持するよう制御する。</p>
 
 <table>
   <thead><tr><th>パラメーター</th><th>設定値</th><th>目的</th></tr></thead>
   <tbody>
     <tr><td><code>EK3_SRC1_POSZ</code></td><td>1</td><td>主鉛直位置源をBaroに設定</td></tr>
     <tr><td><code>EK3_RNG_USE_HGT</code></td><td>-1</td><td>Rangefinderを主高度源へ切り替えない</td></tr>
-    <tr><td><code>SURFTRAK_MODE</code></td><td>0</td><td>地表追従を無効化</td></tr>
+    <tr><td><code>SURFTRAK_MODE</code></td><td>1</td><td>手動のAltHold等で床・地面への追従を有効化</td></tr>
   </tbody>
 </table>
-
-<p>この設定は鉛直位置の制御に関するものであり、床面の障害物による水平位置推定への影響まで除去するものではない。</p>
 
 <h2 class="print-page-start">5. 状態表示</h2>
 
