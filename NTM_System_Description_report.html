@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NTM ハンズオフ制御・安全システム 技術報告書</title>
+<title>NTM ハンズオフ制御・安全システム 概要</title>
 <style>
   * { box-sizing:border-box; }
   @page { size:A4; margin:16mm 18mm; }
@@ -28,7 +28,9 @@
   .doc-info td { width:35%; }
   .summary { margin:0; padding:0; }
   .summary h2 { margin-top:0; }
-  .diagram { display:grid; grid-template-columns:1fr auto 1.25fr auto 1.25fr; align-items:center; gap:7px; margin:15px 0 12px; }
+  .diagram { margin:15px 0 12px; }
+  .diagram svg { display:block; width:100%; height:auto; font-family:"Yu Gothic",Meiryo,sans-serif; }
+  .section-block { break-inside:avoid-page; page-break-inside:avoid; }
   .box { min-height:82px; display:flex; flex-direction:column; justify-content:center; text-align:center; padding:8px; border:1px solid #222; background:#fff; font-size:12px; }
   .arrow { font-size:19px; color:#111; text-align:center; }
   .led-red, .led-green { font-weight:700; }
@@ -45,9 +47,22 @@
     .refs { columns:1; }
   }
   @media print {
+    body { line-height:1.52; }
+    .print-page-start { break-before:page; page-break-before:always; margin-top:0; }
+    h2:not(.print-page-start) { margin-top:20px; }
     main { width:auto; margin:0; padding:0; }
-    h2, h3 { break-after:avoid-page; }
-    tr, .diagram { break-inside:avoid; }
+    p, li { font-size:12.5px; }
+    th, td { padding:4px 7px; }
+    h2, h3 { break-after:avoid-page; page-break-after:avoid; }
+    p { orphans:3; widows:3; break-inside:avoid-page; page-break-inside:avoid; }
+    li { break-inside:avoid-page; page-break-inside:avoid; }
+    tr, .diagram, .doc-info, .summary, .refs {
+      break-inside:avoid-page;
+      page-break-inside:avoid;
+    }
+    table { break-inside:avoid-page; page-break-inside:avoid; }
+    .equipment-table { break-inside:auto; page-break-inside:auto; }
+    .equipment-table thead { display:table-header-group; }
     a { color:inherit; text-decoration:none; }
   }
 </style>
@@ -69,45 +84,69 @@
 
 <div class="summary">
   <h2>概要</h2>
-  <p>本報告書では、機体NTMに搭載したハンズオフ飛行システムの構成、飛行経路の生成方法、状態表示および安全機能について述べる。本システムは、屋内の非GPS環境において、操縦者が安定させた機体に対して地上PCから飛行内容を指定し、自動水平旋回または自動8の字飛行を実行するものである。飛行経路の実行にはArduPilotのGUIDEDモードを使用し、操縦者による介入を常時受け付ける構成とした。</p>
+  <p>本資料は、機体NTMのハンズオフ飛行に用いる信号系統、自動飛行の動作および手動介入時の処理を説明する。地上PCから自動水平旋回または自動8の字飛行を指定し、XIAOとFCが経路制御と状態表示を行う。</p>
 </div>
 
 <h2>1. 目的</h2>
 
-<p>本システムの目的は、屋内飛行において機体の水平位置と高度を維持しながら、競技で指定された自動水平旋回および自動8の字飛行を再現することである。離陸と着陸は操縦者が行い、自動飛行は安定したAltHold飛行から開始する。自動ARM、自動離陸および自動着陸は実装せず、飛行中はプロポによる手動操作を最優先とした。</p>
+<p>屋内の非GPS環境で、自動水平旋回および自動8の字飛行を行う。離陸と着陸は操縦者が行い、自動飛行は安定したAltHold飛行から開始する。</p>
 
 <h2>2. システム構成</h2>
 
 <h3>2.1 搭載機器</h3>
 
-<table>
+<table class="equipment-table">
   <thead><tr><th>区分</th><th>採用機器</th><th>役割</th></tr></thead>
   <tbody>
-    <tr><td>フライトコントローラー</td><td>MicoAir405v2</td><td>ArduCopter V4.7.1。姿勢制御、EKF3による状態推定、GUIDEDでの位置・速度目標追従を担当。</td></tr>
-    <tr><td>サブマイコン</td><td>Seeed Studio XIAO nRF52840</td><td>FCのMAVLinkテレメトリ監視、BLE命令の受付、経路目標の送信、安全判定、状態表示LEDの制御を担当。</td></tr>
+    <tr><td>フライトコントローラー</td><td>MicoAir405v2</td><td>ArduCopter V4.7.1。姿勢・位置推定、飛行制御、XIAOへのテレメトリ送信。</td></tr>
+    <tr><td>サブマイコン</td><td>Seeed Studio XIAO nRF52840</td><td>PCとのBLE通信、テレメトリ監視、FCへの経路目標・モード変更要求、LED制御。</td></tr>
     <tr><td>水平速度センサー</td><td>MATEKSYS 3901-L0X内蔵 PMW3901</td><td>床画像の見かけの移動を検出。FCは対地距離と組み合わせて水平速度を推定し、EKF3で相対XY位置へ統合。</td></tr>
     <tr><td>対地距離センサー</td><td>MATEKSYS 3901-L0X内蔵 VL53L0X</td><td>オプティカルフローの速度換算に使用する対地距離をFCへ供給する。飛行経路の高度目標には使用しない。</td></tr>
     <tr><td>高度推定</td><td>FC内蔵気圧センサー＋IMU／EKF3</td><td><code>EK3_SRC1_POSZ=1</code>として気圧高度を鉛直位置源に使用。開始時のEKFローカルZを飛行中の目標高度として保持。</td></tr>
     <tr><td>状態表示</td><td>WS2812B、XIAO D0</td><td>手動時は赤色常時点灯、自動制御成立中は緑色2Hz点滅。</td></tr>
     <tr><td>受信機</td><td>Futaba R2000SBM</td><td>S.BUSで操縦入力をFCへ送信。XIAOはFCが配信するRC_CHANNELSを監視して手動介入を検出。</td></tr>
     <tr><td>推進系</td><td>T-Hobby F2203.5 2850KV／BLHeli_S 4-in-1 ESC</td><td>FCからDShot300で制御。</td></tr>
-    <tr><td>バッテリー</td><td>Kypom K6 7.4V 950mAh</td><td>2S LiPo。使用前にセル電圧、膨張、コネクター、固定を点検。</td></tr>
-    <tr><td>重量</td><td>空虚235.9g／全備277.4g</td><td>プロペラガードを含む機体構成で測定した値。提出前に再測定する。</td></tr>
+    <tr><td>バッテリー</td><td>Kypom K6 7.4V 950mAh</td><td>2S LiPo。</td></tr>
+    <tr><td>重量</td><td>空虚235.9g／全備277.4g</td><td>元の機体資料に記載された値。</td></tr>
   </tbody>
 </table>
 
-<h3>2.2 信号系統</h3>
+<h3 class="print-page-start">2.2 信号系統</h3>
 
 <div class="diagram" aria-label="システムブロック図">
-  <div class="box"><strong>地上PC</strong><span>BLEコンソール</span><span><code>circle</code> / <code>figure8</code> / <code>abort</code></span></div>
-  <div class="arrow">⇄</div>
-  <div class="box"><strong>XIAO nRF52840</strong><span>命令選択・安全監視・LED</span><span>UART 115200bps / MAVLink</span></div>
-  <div class="arrow">⇄</div>
-  <div class="box"><strong>MicoAir405v2</strong><span>EKF3・姿勢／位置制御</span><span>PMW3901・VL53L0X・RC入力</span></div>
+  <svg viewBox="0 0 700 285" role="img" aria-labelledby="signal-title signal-desc">
+    <title id="signal-title">PC・XIAO・FCと送信機の信号系統</title>
+    <desc id="signal-desc">PCとXIAOはBLEで命令と状態情報を交換する。XIAOとFCはUARTで制御目標とテレメトリを交換する。送信機の操縦入力は受信機を経由してS.BUSでFCへ伝わる。センサーはFCへ計測値を送り、XIAOはLEDを制御する。</desc>
+    <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#111"/></marker></defs>
+    <g fill="white" stroke="#111">
+      <rect x="235" y="2" width="175" height="43"/><rect x="525" y="2" width="170" height="43"/>
+      <rect x="5" y="110" width="170" height="70"/><rect x="235" y="110" width="175" height="70"/><rect x="525" y="110" width="170" height="70"/>
+      <rect x="235" y="239" width="175" height="40"/><rect x="525" y="239" width="170" height="40"/>
+    </g>
+    <g fill="#111" text-anchor="middle" font-size="12">
+      <text x="322" y="20">送信機（プロポ）</text><text x="322" y="36">操縦入力・モード選択</text>
+      <text x="610" y="20">受信機 R2000SBM</text><text x="610" y="36">操縦入力をFCへ送信</text>
+      <text x="90" y="132" font-weight="bold">地上PC</text><text x="90" y="150">飛行命令の送信</text><text x="90" y="167">状態情報の受信・表示</text>
+      <text x="322" y="132" font-weight="bold">XIAO nRF52840</text><text x="322" y="150">PC通信・テレメトリ監視</text><text x="322" y="167">制御目標の送信・LED制御</text>
+      <text x="610" y="132" font-weight="bold">FC MicoAir405v2</text><text x="610" y="150">姿勢・位置推定、飛行制御</text><text x="610" y="167">テレメトリ送信</text>
+      <text x="322" y="263">状態表示LED</text><text x="610" y="255">3901-L0X</text><text x="610" y="271">センサー計測値</text>
+      <text x="467" y="15">無線</text><text x="610" y="66">S.BUS</text>
+      <text x="204" y="100">BLE</text><text x="467" y="85">UART／MAVLink</text><text x="467" y="100">115200bps</text>
+      <text x="467" y="124" font-size="9">目標・モード要求 →</text><text x="467" y="180" font-size="9">← テレメトリ</text>
+      <text x="354" y="216">表示指令</text><text x="643" y="216">計測値</text>
+    </g>
+    <g fill="none" stroke="#111" marker-end="url(#arrowhead)">
+      <path d="M410 25H525"/><path d="M610 72V110"/>
+      <path d="M180 145H230" marker-start="url(#arrowhead)"/><path d="M415 145H520" marker-start="url(#arrowhead)"/>
+      <path d="M322 180V239"/><path d="M610 239V180"/>
+    </g>
+  </svg>
 </div>
 <p class="caption">図1　ハンズオフ飛行システムの信号系統</p>
 
 <p>地上PCとXIAO間の通信にはBluetooth Low Energyを使用する。XIAOとFCはUARTで接続し、通信速度は115200bpsとした。FCからXIAOへは機体状態、ローカル位置、姿勢、オプティカルフロー品質およびRC入力が送られる。XIAOはこれらの情報から飛行開始の可否と異常状態を判断し、GUIDEDモード中にローカル座標系の位置・速度目標をFCへ送信する。</p>
+
+<p>XIAOは、飛行モードや位置情報などをFCから受信し、PCへ必要な状態情報を返送する。PCの監視表示は約1秒ごとの要求により更新され、命令の応答や中止理由も通知される。XIAO nRF52840は1コア構成であり、通信と制御補助の処理を同じCPUで行う。コードではUARTの1巡当たりの受信量を制限して各処理を順に実行しているが、CPU使用率や処理遅延は未測定である。</p>
 
 <h2>3. 自動飛行制御</h2>
 
@@ -121,13 +160,13 @@
   </tbody>
 </table>
 
-<p>スイッチの中位置と下位置にはともにAltHoldを割り当てた。下位置をLoiter等にすると、プロポによるFCのモード選択とXIAOからのGUIDED要求が同時に発生するためである。下位置はFCの飛行モードを直接変更するためではなく、BLEによる自動飛行を許可する位置として使用する。</p>
+<p>中位置と下位置にはともにAltHoldを割り当て、下位置をBLEによる自動飛行の許可条件とする。GUIDEDへの変更はXIAOがPCの飛行命令を受け付けた後に要求する。</p>
 
-<h3>3.2 飛行開始</h3>
+<h3 class="print-page-start">3.2 飛行開始</h3>
 
 <p>BLE接続とセッション解除はDISARM中に済ませる。操縦者が機体を離陸させ、AltHoldで安定させた後、モードスイッチを下位置へ移動する。この状態でPCから飛行命令を送信する。XIAOはFCがARM状態か、現在のモードがAltHoldか、各テレメトリが一定時間内に更新されているかを確認する。さらに、オプティカルフロー品質が35以上、水平速度が0.25m/s以下、鉛直速度が0.15m/s以下、機体傾斜が10度以下であることを開始条件としている。</p>
 
-<p>条件を満たした場合、XIAOはFCへGUIDEDモードへの変更を要求する。FCから返されるハートビートでGUIDEDへの移行を確認した後に経路目標の送信を開始する。条件を満たさない場合は飛行命令を受け付けず、現在のAltHold飛行を継続する。</p>
+<p>条件を満たした場合、XIAOはFCへGUIDEDモードへの変更を要求する。正常な通信とテレメトリの取得ができていること、およびFCのGUIDEDへの移行を確認した後に経路目標の送信を開始する。開始条件を満たさない命令は受け付けない。</p>
 
 <h3>3.3 飛行経路</h3>
 <table>
@@ -138,13 +177,14 @@
   </tbody>
 </table>
 
-<p>XIAOはGUIDED中に<code>SET_POSITION_TARGET_LOCAL_NED</code>を約10Hzで送信する。目標には水平位置、水平速度、開始時のZ位置および開始時の機首方位を含める。経路の始端と終端には速度変化を滑らかにする区間を設けている。各飛行が終了するとXIAOはAltHoldへの変更を要求し、赤色LEDへ戻る。AltHoldへの復帰後は、2種類の飛行を任意の順番で再実行できる。</p>
+<p>XIAOはGUIDED中に位置・速度目標を約10Hzで送信する。目標には水平位置、水平速度、開始時のZ位置および機首方位を含める。経路の始端と終端では速度を徐々に変化させる。</p>
+<p>飛行終了時は経路目標の送信を停止し、赤点灯に切り替えてAltHoldへの変更を要求する。FCのAltHold復帰を確認した後は、操縦者がプロポで手動飛行を続け、手動で着陸する。モードスイッチを中にすればAltHold、上にすればStabilizeを選択できる。再び開始条件を満たせば、PCから別の飛行命令を送ることもできる。</p>
 
 <h2>4. 位置および高度の推定</h2>
 
 <p>水平速度の推定にはPMW3901のオプティカルフローを使用する。オプティカルフローの出力は対地高度によって縮尺が変化するため、VL53L0Xの測距値を速度換算に用いる。得られた水平速度はFCのIMU情報とともにEKF3へ入力され、相対的な水平位置の推定に使用される。</p>
 
-<p>一方、鉛直位置の推定にはFCの気圧センサーを使用する。競技会場の床面には障害物が存在する可能性があり、LiDARを高度源にすると、障害物上空で測距値が急変して高度目標へ影響するためである。自動飛行開始時の<code>LOCAL_POSITION_NED.z</code>を基準値として保存し、飛行中はこの値を維持する。</p>
+<p>鉛直位置の推定にはFCの気圧センサーを使用する設定とする。競技会場の床面には障害物があるため、床面までの距離を一定にする制御は行わない。自動飛行開始時の<code>LOCAL_POSITION_NED.z</code>を保存し、飛行中の目標値として維持する。</p>
 
 <table>
   <thead><tr><th>パラメーター</th><th>設定値</th><th>目的</th></tr></thead>
@@ -155,90 +195,55 @@
   </tbody>
 </table>
 
-<p>LiDARの測距値は高度目標には用いないが、オプティカルフローの速度換算には引き続き使用する。このため、床面の障害物による影響を完全に除去できるわけではない。予定軌道の下は可能な限り平坦にし、大きな障害物を置かないものとする。</p>
+<p>この設定は鉛直位置の制御に関するものであり、床面の障害物による水平位置推定への影響まで除去するものではない。</p>
 
-<h2>5. 状態表示と手動介入</h2>
+<h2 class="print-page-start">5. 状態表示と手動介入</h2>
 
 <table>
   <thead><tr><th>状態</th><th>表示</th><th>判定条件</th></tr></thead>
   <tbody>
-    <tr><td>手動／待機／中止</td><td class="led-red">赤色 常時点灯</td><td>XIAOの自動制御が不成立、GUIDEDでない、FCハートビートが古い、または安全中止中。</td></tr>
-    <tr><td>自動飛行</td><td class="led-green">緑色 2Hz点滅</td><td>XIAOの自動制御が有効で、FCのGUIDED成立と新鮮なハートビートを確認できている間だけ。</td></tr>
+    <tr><td>手動／待機／終了・中止</td><td class="led-red">赤色 常時点灯</td><td>自動制御が有効でない場合、または6節の終了・中止条件を検出した場合。</td></tr>
+    <tr><td>自動制御中</td><td class="led-green">緑色 2Hz点滅</td><td>正常な通信とテレメトリの取得を監視し、FCのGUIDED状態でXIAOの自動制御が有効な間。異常判定の時間条件は6節に示す。</td></tr>
   </tbody>
 </table>
 
-<p>LEDはXIAOから直接制御する。通常の手動飛行および待機中は赤色を常時点灯する。XIAOが自動制御を開始し、FCのGUIDED状態と新しいハートビートを確認できている間のみ、緑色を2Hzで点滅する。この判定により、GUIDEDへの変更要求が拒否された場合やFCとの通信が途絶えた場合に、緑色表示だけが継続することを防いでいる。</p>
+<p>LEDはXIAOが制御し、緑色は0.25秒点灯・0.25秒消灯を繰り返す。赤点灯は、自動制御の終了・中止時にはAltHoldへの変更要求より先に行う。したがって、赤点灯だけではFCの手動モードへの復帰完了を示さない。</p>
 
-<p>自動飛行開始時には、ロール、ピッチ、スロットルおよびヨーの各RC入力を基準値として保存する。いずれかの入力が基準値から100µs以上変化し、その状態が100ms以上続いた場合に手動介入と判定する。判定後は経路目標の送信を止め、LEDを赤色常時点灯へ戻した上で、FCへAltHoldへの変更を要求する。</p>
+<h2>6. 赤色表示への切替条件と安全確保</h2>
 
-<p>モードスイッチを中位置へ戻した場合も同様にAltHoldへ復帰する。上位置へ戻した場合はFCのStabilize選択を優先し、XIAOは自動経路の送信を終了する。</p>
-
-<h2>6. 安全機能</h2>
+<p>以下はBLE水平旋回・8の字飛行用スケッチで確認した条件である。通常の終了・中止では経路目標の送信を停止し、赤点灯に切り替える。AltHoldへの変更は、FC・RC通信とFCの状態などを確認して要求する。</p>
 
 <table>
-  <thead><tr><th>検出項目</th><th>XIAOの動作</th><th>操縦者の対応</th></tr></thead>
+  <thead><tr><th>赤点灯に切り替わる条件</th><th>コードで確認した処理</th><th>操縦者の対応</th></tr></thead>
   <tbody>
-    <tr><td>スティック介入</td><td>即時に経路送信を停止し、赤点灯、AltHold要求。</td><td>機体を安定させ、必要ならStabilizeへ切替。</td></tr>
-    <tr><td>モードスイッチ中／上</td><td>自動制御を終了。中はAltHold要求、上はStabilizeを優先。</td><td>手動で安全な姿勢・高度を確保。</td></tr>
-    <tr><td>PCから<code>abort</code></td><td>赤点灯、AltHold要求。</td><td>操縦者は同時にプロポで介入可能。</td></tr>
-    <tr><td>BLE切断</td><td>セッションをロックし、赤点灯、AltHold要求。</td><td>PC再接続よりプロポ介入を優先。</td></tr>
-    <tr><td>FC／RC通信途絶、フロー品質低下</td><td>設定した猶予後に経路送信停止、AltHold要求。</td><td>直ちに手動介入。</td></tr>
-    <tr><td>過大な傾斜・速度・高度差・追従誤差</td><td>継続時間が上限を超えた場合に中止。</td><td>安全なモードで回収。</td></tr>
-    <tr><td>AltHold復帰を確認できない</td><td>最大3回要求後、追加の自動モード変更を停止。自動LANDは行わない。</td><td>操縦者がStabilize等へ切り替えて回収。</td></tr>
+    <tr><td>スティック介入</td><td>開始時から100µs以上の入力変化が100ms以上続くと、中止してAltHoldへの変更を要求する。</td><td>安全確保のための操作を続ける。</td></tr>
+    <tr><td>モードスイッチを中／上へ操作</td><td>中はAltHoldへの変更を要求する。上はXIAOの自動制御を終了し、FC側のStabilize選択を優先する。</td><td>安全確保のための操作を続ける。</td></tr>
+    <tr><td>経路の終了、PCからの中止・ロック命令、BLE切断</td><td>AltHoldへの復帰処理に入る。BLE切断・ロック命令ではセッションもロックする。</td><td>手動モードへの復帰を確認し、手動飛行を続ける。</td></tr>
+    <tr><td>FC状態情報またはRC入力の取得異常</td><td>FC状態情報を2.5秒、RC入力を0.5秒取得できない場合、または監視するRC入力が有効範囲外の場合に中止する。</td><td>プロポでの操作が有効か確認し、安全を確保する。</td></tr>
+    <tr><td>位置・姿勢・フロー情報の取得異常、フロー品質低下</td><td>1秒以上の更新停止、無効な位置・姿勢値、フロー品質35未満などの異常が、さらに1.5秒継続すると中止する。</td><td>手動操作へ切り替え、安全を確保する。</td></tr>
+    <tr><td>姿勢・速度・位置が制限を超える</td><td>傾斜20度、水平速度1.20m/s、鉛直速度0.50m/s、開始時からの高度差0.40m、旋回中の目標位置との差0.85mのいずれかを超える状態が0.8秒続くと中止する。</td><td>手動操作へ切り替え、安全を確保する。</td></tr>
+    <tr><td>FCが異常状態を通知、DISARM、GUIDED以外へ移行</td><td>自動制御を終了する。FCの異常状態や別モードへの移行時は、XIAOからのモード変更で上書きしない。</td><td>FCの状態と操作への反応を確認し、安全を確保する。</td></tr>
+    <tr><td>GUIDEDへの変更が成立しない</td><td>変更要求の拒否、5秒以内に移行を確認できない場合、移行時に開始条件が失われた場合は開始を中止する。</td><td>自動飛行を開始せず、手動で安全を確保する。</td></tr>
   </tbody>
 </table>
 
-<p>XIAOは、BLE切断、FCまたはRCの通信途絶、FC failsafe、オプティカルフロー品質の低下、過大な傾斜・速度・高度偏差・経路追従誤差を監視する。瞬間的な測定変動で中止しないよう項目ごとに短い猶予時間を設け、異常が継続した場合にAltHoldへの復帰を要求する。AltHoldへの変更を確認できない場合は最大3回まで再要求し、それ以降は自動的なモード変更を行わず、操縦者の操作を待つ。XIAOから自動LANDやDISARMは実行しない。</p>
+<p>赤点灯に変わった際は、操縦者が手動操作への切替と機体の反応を確認して安全を確保する。通信断やFC異常時にはAltHoldへの変更要求を送信しない場合があり、復帰が確認できない場合もある。復帰要求は最大3回に制限される。XIAOから自動LANDやDISARMは指令しない。</p>
 
-<h3>6.1 RCフェイルセーフ</h3>
-<p>FCの<code>FS_THR_ENABLE=1</code>は、受信機との通信が失われた場合に原則としてRTLへ移行する設定である。GPS等の条件によりRTLを開始できない場合はLandへ移行する。着地判定、スロットル位置および飛行状態によってはDISARMとなる場合もあるため、「通信断で直ちにモーターを停止する機能」とは区別する必要がある。屋内・非GPS環境での実際の遷移は、プロペラを外して機体を固定した状態で確認する。</p>
+<p>受信機との通信断に対するFCの動作は、FC側のフェイルセーフ設定と機体状態による。赤点灯を、手動操作が有効であることやモーター停止の保証として扱わない。</p>
 
-<h3>6.2 BLE操作の制限</h3>
-<p><code>UNLOCK,7352</code>は飛行命令の誤送信を防ぐための操作ロックであり、DISARM中にのみ解除できる。このコードは通信の暗号学的な認証を目的としたものではない。飛行中の安全確保はプロポ操作を第一とし、BLE通信だけに依存しない。</p>
 
-<h2>7. 運用手順</h2>
 
-<ol>
-  <li>プロペラ、ガード、配線、FC・XIAO固定、センサー向き、バッテリーを点検する。</li>
-  <li>Mission PlannerでFCパラメーターを読み直し、気圧高度設定と上／中／下のフライトモードを確認する。</li>
-  <li>最初にプロペラなしで、BLE接続、解除、GUIDED、緑2Hz、スティック介入、AltHold、赤点灯、BLE切断中止を確認する。</li>
-  <li>実飛行ではPCとXIAOを接続し、DISARM中に<code>authorize</code>、確認語句、<code>unlock 7352</code>を完了する。</li>
-  <li>操縦者が手動離陸し、中のAltHoldで安定ホバリングする。</li>
-  <li>スイッチを一番下のAltHoldへ移し、PC係が<code>circle</code>または<code>figure8</code>を送る。</li>
-  <li>PC係は状態表示を監視し、操縦者は常にプロポを保持する。異常時はプロポ介入を最優先する。</li>
-  <li>完了後にAltHoldと赤点灯を確認し、必要なら別の経路を命令する。</li>
-  <li>着陸は操縦者が手動で行い、DISARMとプロペラ停止を確認してから接近する。</li>
-</ol>
-
-<h2>8. 確認結果</h2>
-
-<p>統合スケッチについて、水平旋回および8の字の経路計算、命令順序、BLEロック、手動介入、モード切替、気圧高度目標、LiDAR非依存条件、通信途絶、センサー品質、姿勢制限、FC failsafe、LED表示など20項目のソフトウェア試験を実施し、すべて合格した。また、XIAO nRF52840向けのコンパイルおよびリンクが完了することを確認した。</p>
-
-<p>ソフトウェア試験は実際の機体応答を保証するものではない。このため、統合版の確認は、プロペラなし試験、十分な飛行区域での水平旋回、8の字飛行の順に進める。各段階の結果は表1へ記録する。</p>
-
-<table>
-  <thead><tr><th>確認項目</th><th>結果</th><th>日付・担当・備考</th></tr></thead>
-  <tbody>
-    <tr><td>XIAOコンパイル／リンク、20項目ソフトウェア試験</td><td>合格</td><td>2026-09-13</td></tr>
-    <tr><td>統合版プロペラなしBLE・LED・介入試験</td><td>未記入</td><td></td></tr>
-    <tr><td>気圧高度設定のFC再起動後確認</td><td>未記入</td><td></td></tr>
-    <tr><td>自動水平旋回・低高度段階試験</td><td>未記入</td><td></td></tr>
-    <tr><td>自動8の字・低高度段階試験</td><td>未記入</td><td></td></tr>
-    <tr><td>RCフェイルセーフ実動作確認</td><td>未記入</td><td></td></tr>
-  </tbody>
-</table>
-<p class="caption">表1　統合版の実機確認記録</p>
-
-<h2>参考資料</h2>
-<ul class="refs">
+<section class="section-block" aria-label="参考資料">
+<h3 style="margin:10px 0 4px;font-size:13px">参考資料</h3>
+<ul class="refs" style="margin-top:4px;line-height:1.3">
   <li><a href="https://en.ardupilot.org/copter/docs/common-optical-flow-sensor-setup.html">ArduPilot: Optical Flow Sensor Testing and Setup</a></li>
   <li><a href="https://en.ardupilot.org/copter/docs/common-ekf-sources.html">ArduPilot: EKF Source Selection and Switching</a></li>
   <li><a href="https://ardupilot.org/copter/docs/terrain-following-manual-modes.html">ArduPilot: Surface Tracking</a></li>
-  <li><a href="https://www.ardupilot.ardupilot.org/copter/docs/radio-failsafe.html">ArduPilot: Radio Failsafe</a></li>
+  <li><a href="https://ardupilot.org/copter/docs/radio-failsafe.html">ArduPilot: Radio Failsafe</a></li>
   <li><a href="https://en.ardupilot.org/dev/docs/copter-commands-in-guided-mode.html">ArduPilot: Copter Commands in Guided Mode</a></li>
 </ul>
+</section>
 
-<p class="small">本報告書の機体重量、パラメーター値および実機確認結果は、提出時の機体状態と公式規定に基づいて最終確認する。</p>
 
 </main>
 
