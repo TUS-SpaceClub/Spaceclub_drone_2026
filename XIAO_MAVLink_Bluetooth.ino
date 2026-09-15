@@ -461,8 +461,48 @@ bool startConditionsReady()
     Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
-  if (!sensorsReady() || !rcFresh()) {
-    rejectReason = "Telemetry/Sensor/RC not ready";
+  if (!rcFresh()) {
+    rejectReason = "RC signal lost (Timeout)";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!fcFresh()) {
+    rejectReason = "MAVLink Heartbeat lost";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (fcFailsafe) {
+    rejectReason = "FC Failsafe active";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!positionFinite) {
+    rejectReason = "Position is NaN/Inf";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!fresh(lastPositionMs, SENSOR_TIMEOUT_MS)) {
+    rejectReason = "Position data timeout";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!fresh(lastFlowMs, SENSOR_TIMEOUT_MS)) {
+    rejectReason = "Flow data timeout";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (flowQuality < MIN_FLOW_QUALITY) {
+    rejectReason = "Flow Qual < " + String(MIN_FLOW_QUALITY);
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!rangeReady()) {
+    rejectReason = "Rangefinder timeout";
+    Serial.println("[START REJECT] " + rejectReason);
+    return false;
+  }
+  if (!attitudeReady()) {
+    rejectReason = "Attitude timeout";
     Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
