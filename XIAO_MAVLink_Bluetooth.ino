@@ -445,7 +445,7 @@ void evaluateStickIntervention()
 
 bool startConditionsReady()
 {
-#if ENABLE_CIRCLE_FLIGHT == 1
+#if ENABLE_CIRCLE_FLIGHT == 0
   Serial.println("[START REJECT] ENABLE_CIRCLE_FLIGHT is 0");
   return false;
 #endif
