@@ -329,6 +329,7 @@ class ModernDroneGCS(ctk.CTk):
         """Callback triggered when XIAO sends a telemetry line."""
         try:
             msg = data.decode('utf-8').strip()
+            print(f"RAW BLE RX: {msg}") # DEBUG
             
             # Update Hz metric
             now = time.time()
@@ -339,7 +340,7 @@ class ModernDroneGCS(ctk.CTk):
                 self.last_fps_time = now
             
             parts = msg.split(',')
-            if len(parts) >= 13:
+            if len(parts) >= 8:
                 self.roll = float(parts[1])
                 self.pitch = float(parts[2])
                 self.yaw = float(parts[3])
@@ -347,15 +348,20 @@ class ModernDroneGCS(ctk.CTk):
                 self.pos_y = float(parts[5])
                 self.altitude = float(parts[6]) 
                 self.drone_state = int(parts[7])
-                self.is_armed = int(parts[8])
-                self.flight_mode = parts[9]
-                self.failsafe = int(parts[10])
-                self.flow_qual = int(parts[11])
-                self.reject_reason = parts[12]
+                
+                if len(parts) >= 13:
+                    self.is_armed = int(parts[8])
+                    self.flight_mode = parts[9]
+                    self.failsafe = int(parts[10])
+                    self.flow_qual = int(parts[11])
+                    self.reject_reason = parts[12]
+                
                 # Trigger a UI update on the main thread
                 self.after(0, self.update_ui_elements)
+            else:
+                print(f"TRUNCATED MSG (len={len(parts)}): {msg}")
         except Exception as e:
-            pass
+            print(f"BLE PARSE ERROR: {e} | DATA: {data}")
 
     def send_ble_command(self, cmd_str):
         """Send a string command directly to the XIAO via BLE."""
