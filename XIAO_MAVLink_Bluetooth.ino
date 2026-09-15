@@ -5,7 +5,7 @@
 
 // BLE Service and Characteristics (Nordic UART UUIDs)
 BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
-BLEStringCharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 50);
+BLEStringCharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 128);
 BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteWithoutResponse | BLEWrite, 20);
 
 // Competition-practice horizontal circle controller for XIAO nRF52840.
@@ -120,6 +120,7 @@ uint16_t rangeMaxCm = 0;
 bool positionFinite = false;
 float battery_voltage_v = 0.0f; // ADDED FOR BLE GUI
 float baroAlt = 0.0f;           // ADDED FOR BARO ALT
+String rejectReason = "NONE";
 uint32_t lastBleSendMs = 0;     // ADDED FOR BLE GUI
 
 uint16_t rcPwm[18] = {0};
@@ -446,34 +447,42 @@ void evaluateStickIntervention()
 bool startConditionsReady()
 {
 #if ENABLE_CIRCLE_FLIGHT == 0
-  Serial.println("[START REJECT] ENABLE_CIRCLE_FLIGHT is 0");
+  rejectReason = "ENABLE_CIRCLE_FLIGHT is 0";
+  Serial.println("[START REJECT] " + rejectReason);
   return false;
 #endif
   if (!fcArmed()) {
-    Serial.println("[START REJECT] FC is not armed");
+    rejectReason = "FC is not armed";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
   if (fcCustomMode != COPTER_MODE_ALT_HOLD) {
-    Serial.println("[START REJECT] FC is not in AltHold");
+    rejectReason = "FC is not in AltHold";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
   if (!sensorsReady() || !rcFresh()) {
-    Serial.println("[START REJECT] telemetry/sensor/RC is not ready");
+    rejectReason = "Telemetry/Sensor/RC not ready";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
   if (distanceCm < START_MIN_ALTITUDE_CM || distanceCm > START_MAX_ALTITUDE_CM) {
-    Serial.println("[START REJECT] altitude must be 0.50-1.50 m");
+    rejectReason = "Altitude must be 0.5-2.0m";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
   if (hypotf(velocityX, velocityY) > START_MAX_HORIZONTAL_SPEED_M_S ||
       fabsf(velocityZ) > START_MAX_VERTICAL_SPEED_M_S) {
-    Serial.println("[START REJECT] hover speed is too high");
+    rejectReason = "Hover speed too high";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
   if (tiltDeg() > START_MAX_TILT_DEG) {
-    Serial.println("[START REJECT] vehicle is not level");
+    rejectReason = "Vehicle not level";
+    Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
+  rejectReason = "NONE";
   return true;
 }
 
@@ -1130,15 +1139,25 @@ void loop()
     lastBleSendMs = millis();
     BLEDevice central = BLE.central();
     if (central && central.connected()) {
-      // timeMs,rollRad,pitchRad,yawRad,X,Y,battery,state
+      String modeStr = "UNKNOWN";
+      if (fcCustomMode == COPTER_MODE_STABILIZE) modeStr = "STB";
+      else if (fcCustomMode == COPTER_MODE_ALT_HOLD) modeStr = "ALT";
+      else if (fcCustomMode == COPTER_MODE_GUIDED) modeStr = "GUI";
+      
+      // timeMs, rollRad, pitchRad, yawRad, X, Y, Alt, state, armed, mode, failsafe, flowQual, rejectReason
       String out = String(millis()) + "," +
-                   String(rollRad, 3) + "," + 
-                   String(pitchRad, 3) + "," + 
-                   String(actualYawRad, 3) + "," + 
+                   String(rollRad, 2) + "," + 
+                   String(pitchRad, 2) + "," + 
+                   String(actualYawRad, 2) + "," + 
                    String(localX, 2) + "," + 
                    String(localY, 2) + "," + 
                    String(baroAlt, 2) + "," + 
-                   String((uint8_t)circleState);
+                   String((uint8_t)circleState) + "," +
+                   String(fcArmed() ? 1 : 0) + "," +
+                   modeStr + "," +
+                   String(fcFailsafe ? 1 : 0) + "," +
+                   String(flowQuality) + "," +
+                   rejectReason;
       txChar.writeValue(out);
     }
   }

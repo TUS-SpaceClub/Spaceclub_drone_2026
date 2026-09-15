@@ -35,6 +35,11 @@ class ModernDroneGCS(ctk.CTk):
         self.pos_y = 0.0
         self.altitude = 0.0
         self.drone_state = 0
+        self.is_armed = 0
+        self.flight_mode = "UNKNOWN"
+        self.failsafe = 0
+        self.flow_qual = 0
+        self.reject_reason = "NONE"
         
         # --- Metrics & FPS ---
         self.packet_count = 0
@@ -119,7 +124,22 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_altitude.pack(pady=5)
         
         self.lbl_freq = ctk.CTkLabel(self.data_frame, text="RATE: 0.0 Hz", text_color="#00FF00", font=ctk.CTkFont(size=14))
-        self.lbl_freq.pack(pady=(20, 0))
+        self.lbl_freq.pack(pady=(10, 0))
+        
+        self.lbl_armed = ctk.CTkLabel(self.data_frame, text="ARMED: NO", font=ctk.CTkFont(size=14))
+        self.lbl_armed.pack(pady=2)
+        
+        self.lbl_mode = ctk.CTkLabel(self.data_frame, text="MODE: UNKNOWN", font=ctk.CTkFont(size=14))
+        self.lbl_mode.pack(pady=2)
+        
+        self.lbl_failsafe = ctk.CTkLabel(self.data_frame, text="FAILSAFE: OK", font=ctk.CTkFont(size=14))
+        self.lbl_failsafe.pack(pady=2)
+        
+        self.lbl_flow = ctk.CTkLabel(self.data_frame, text="FLOW QUAL: 0", font=ctk.CTkFont(size=14))
+        self.lbl_flow.pack(pady=2)
+
+        self.lbl_reject = ctk.CTkLabel(self.right_panel, text="REJECT REASON: NONE", text_color="#FF9900", font=ctk.CTkFont(size=14, weight="bold"))
+        self.lbl_reject.pack(pady=(5, 10))
 
     def _setup_right_panel_controls(self):
         """Setup the bottom half of the right panel containing Buttons and Terminal."""
@@ -235,6 +255,11 @@ class ModernDroneGCS(ctk.CTk):
         """Update dynamic text fields and trigger redraws."""
         self.lbl_altitude.configure(text=f"{self.altitude:.2f} m")
         self.lbl_freq.configure(text=f"RATE: {self.telemetry_hz:.1f} Hz")
+        self.lbl_armed.configure(text=f"ARMED: {'YES' if self.is_armed else 'NO'}", text_color="#00FF00" if self.is_armed else "#FF0000")
+        self.lbl_mode.configure(text=f"MODE: {self.flight_mode}", text_color="#00FFFF" if self.flight_mode == "ALT" else "#FFFFFF")
+        self.lbl_failsafe.configure(text=f"FAILSAFE: {'TRIGGERED' if self.failsafe else 'OK'}", text_color="#FF0000" if self.failsafe else "#00FF00")
+        self.lbl_flow.configure(text=f"FLOW QUAL: {self.flow_qual}", text_color="#00FF00" if self.flow_qual >= 35 else "#FF0000")
+        self.lbl_reject.configure(text=f"REJECT REASON: {self.reject_reason}")
         self.draw_hud()
         self.update_radar()
 
@@ -314,7 +339,7 @@ class ModernDroneGCS(ctk.CTk):
                 self.last_fps_time = now
             
             parts = msg.split(',')
-            if len(parts) >= 8:
+            if len(parts) >= 13:
                 self.roll = float(parts[1])
                 self.pitch = float(parts[2])
                 self.yaw = float(parts[3])
@@ -322,6 +347,11 @@ class ModernDroneGCS(ctk.CTk):
                 self.pos_y = float(parts[5])
                 self.altitude = float(parts[6]) 
                 self.drone_state = int(parts[7])
+                self.is_armed = int(parts[8])
+                self.flight_mode = parts[9]
+                self.failsafe = int(parts[10])
+                self.flow_qual = int(parts[11])
+                self.reject_reason = parts[12]
                 # Trigger a UI update on the main thread
                 self.after(0, self.update_ui_elements)
         except Exception as e:
