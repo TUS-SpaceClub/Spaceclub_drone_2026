@@ -506,7 +506,7 @@ bool startConditionsReady()
     Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
-  if (distanceCm < START_MIN_ALTITUDE_CM || distanceCm > START_MAX_ALTITUDE_CM) {
+  if ((-localZ * 100.0f) < START_MIN_ALTITUDE_CM || (-localZ * 100.0f) > START_MAX_ALTITUDE_CM) {
     rejectReason = "Altitude must be 0.5-2.0m";
     Serial.println("[START REJECT] " + rejectReason);
     return false;
@@ -845,8 +845,8 @@ void updateCircle()
       if (benchRun) {
         setState(CircleState::BENCH_ACTIVE, "BENCH_GREEN_MOVE_STICK");
       } else {
-        if (distanceCm < START_MIN_ALTITUDE_CM ||
-            distanceCm > START_MAX_ALTITUDE_CM ||
+        if ((-localZ * 100.0f) < START_MIN_ALTITUDE_CM ||
+            (-localZ * 100.0f) > START_MAX_ALTITUDE_CM ||
             hypotf(velocityX, velocityY) > START_MAX_HORIZONTAL_SPEED_M_S ||
             fabsf(velocityZ) > START_MAX_VERTICAL_SPEED_M_S ||
             tiltDeg() > START_MAX_TILT_DEG) {
@@ -945,8 +945,8 @@ void checkSafety()
   }
 
   const bool outsideMotionLimits =
-    distanceCm < FLIGHT_MIN_ALTITUDE_CM ||
-    distanceCm > FLIGHT_MAX_ALTITUDE_CM ||
+    (-localZ * 100.0f) < FLIGHT_MIN_ALTITUDE_CM ||
+    (-localZ * 100.0f) > FLIGHT_MAX_ALTITUDE_CM ||
     fabsf(localZ - startZ) > MAX_HEIGHT_ERROR_M ||
     hypotf(velocityX, velocityY) > FLIGHT_MAX_HORIZONTAL_SPEED_M_S ||
     fabsf(velocityZ) > FLIGHT_MAX_VERTICAL_SPEED_M_S ||
@@ -1191,7 +1191,7 @@ void loop()
                    String(actualYawRad, 2) + "," + 
                    String(localX, 2) + "," + 
                    String(localY, 2) + "," + 
-                   String(baroAlt, 2) + "," + 
+                   String(-localZ, 2) + "," + 
                    String((uint8_t)circleState) + "," +
                    String(fcArmed() ? 1 : 0) + "," +
                    modeStr + "," +
