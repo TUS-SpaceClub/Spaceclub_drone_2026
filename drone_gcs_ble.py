@@ -33,6 +33,12 @@ class ModernDroneGCS(ctk.CTk):
         self.yaw = 0.0
         self.pos_x = 0.0
         self.pos_y = 0.0
+        self.raw_pos_x = 0.0
+        self.raw_pos_y = 0.0
+        self.raw_yaw = 0.0
+        self.pos_x_offset = 0.0
+        self.pos_y_offset = 0.0
+        self.yaw_offset = 0.0
         self.altitude = 0.0
         self.raw_altitude = 0.0
         self.alt_offset = 0.0
@@ -280,19 +286,19 @@ class ModernDroneGCS(ctk.CTk):
 
         # Gauges (External Dimensions)
         # Vertical Gauge (Left side)
-        self.radar_canvas.create_line(*pt(-1.5, 0), *pt(-1.5, 42), fill="#888888", arrow=tk.BOTH, tags="grid")
-        self.radar_canvas.create_text(*pt(-2.5, 21), text="42m", fill="#888888", font=("Arial", 12, "bold"), angle=90, tags="grid")
+        self.radar_canvas.create_line(*pt(-2, 0), *pt(-2, 42), fill="#888888", arrow=tk.BOTH, tags="grid")
+        self.radar_canvas.create_text(*pt(-3.5, 21), text="42m", fill="#888888", font=("Arial", 12, "bold"), angle=90, tags="grid")
         # Sub-vertical gauges
-        self.radar_canvas.create_line(*pt(-0.5, 0), *pt(-0.5, 10), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 5), text="10m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
-        self.radar_canvas.create_line(*pt(-0.5, 10), *pt(-0.5, 32), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 21), text="22m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
-        self.radar_canvas.create_line(*pt(-0.5, 32), *pt(-0.5, 42), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 37), text="10m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
+        self.radar_canvas.create_line(*pt(-1, 0), *pt(-1, 10), fill="#666666", tags="grid")
+        self.radar_canvas.create_text(*pt(-2, 5), text="10m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
+        self.radar_canvas.create_line(*pt(-1, 10), *pt(-1, 32), fill="#666666", tags="grid")
+        self.radar_canvas.create_text(*pt(-2, 21), text="22m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
+        self.radar_canvas.create_line(*pt(-1, 32), *pt(-1, 42), fill="#666666", tags="grid")
+        self.radar_canvas.create_text(*pt(-2, 37), text="10m", fill="#666666", font=("Arial", 10), angle=90, tags="grid")
 
         # Horizontal Gauge (Top side)
         self.radar_canvas.create_line(*pt(0, -1.5), *pt(30, -1.5), fill="#888888", arrow=tk.BOTH, tags="grid")
-        self.radar_canvas.create_text(*pt(15, -2.5), text="30m", fill="#888888", font=("Arial", 12, "bold"), tags="grid")
+        self.radar_canvas.create_text(*pt(15, -3), text="30m", fill="#888888", font=("Arial", 12, "bold"), tags="grid")
 
         # Drone coordinates mapping
         # Takeoff at Area 1 Runway Center (Rotated: X=13, Y=37)
@@ -411,9 +417,9 @@ class ModernDroneGCS(ctk.CTk):
             if len(parts) >= 8:
                 self.roll = float(parts[1])
                 self.pitch = float(parts[2])
-                self.yaw = float(parts[3])
-                self.pos_x = float(parts[4])
-                self.pos_y = float(parts[5])
+                self.raw_yaw = float(parts[3])
+                self.raw_pos_x = float(parts[4])
+                self.raw_pos_y = float(parts[5])
                 self.raw_altitude = float(parts[6]) 
                 self.drone_state = int(parts[7])
                 
@@ -424,12 +430,26 @@ class ModernDroneGCS(ctk.CTk):
                     self.flow_qual = int(parts[11])
                     self.reject_reason = parts[12]
                     
-                    # Zero altitude on arming
+                    # Zero position and altitude on arming
                     if not self.was_armed and self.is_armed:
                         self.alt_offset = self.raw_altitude
+                        self.pos_x_offset = self.raw_pos_x
+                        self.pos_y_offset = self.raw_pos_y
+                        self.yaw_offset = self.raw_yaw
                     self.was_armed = self.is_armed
 
                 self.altitude = self.raw_altitude - self.alt_offset
+                
+                # Calculate relative position (rotate by yaw_offset)
+                dx = self.raw_pos_x - self.pos_x_offset
+                dy = self.raw_pos_y - self.pos_y_offset
+                cos_y = math.cos(-self.yaw_offset)
+                sin_y = math.sin(-self.yaw_offset)
+                
+                self.pos_x = dx * cos_y - dy * sin_y
+                self.pos_y = dx * sin_y + dy * cos_y
+                
+                self.yaw = self.raw_yaw - self.yaw_offset
                 
                 # Trigger a UI update on the main thread
                 self.after(0, self.update_ui_elements)
