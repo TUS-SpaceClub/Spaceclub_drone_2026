@@ -20,18 +20,12 @@ BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteW
 
 static constexpr uint8_t CIRCLE_LAPS = 1;            // regulation scores up to 2
 static constexpr float CIRCLE_RADIUS_M = 1.70f;      // regulation margin above about 1.5 m
-static constexpr uint32_t CIRCLE_LAP_DURATION_MS = 12000;
-static constexpr uint32_t CIRCLE_RAMP_DURATION_MS = 1000;
 static constexpr bool CIRCLE_TO_PILOT_RIGHT = true;
 
 static_assert(CIRCLE_LAPS >= 1 && CIRCLE_LAPS <= 2,
               "CIRCLE_LAPS must be 1 or 2");
 static_assert(CIRCLE_RADIUS_M >= 1.50f,
               "Regulation practice radius must be at least 1.5 m");
-static_assert(CIRCLE_LAP_DURATION_MS >= 10000,
-              "Circle duration is too aggressive for this controller");
-static_assert(CIRCLE_LAP_DURATION_MS > 2 * CIRCLE_RAMP_DURATION_MS,
-              "Circle duration must be longer than both speed ramps");
 
 static const uint32_t USB_BAUD_RATE = 115200;
 static const uint32_t FC_BAUD_RATE = 115200;
@@ -646,56 +640,33 @@ void defineCircleGeometry()
   maxHeightError = 0;
   maxRadialError = 0;
   Serial.print("[GEOMETRY] radius_m="); Serial.print(CIRCLE_RADIUS_M, 2);
-  Serial.print(" laps="); Serial.print(CIRCLE_LAPS);
-  Serial.print(" duration_s=");
-  Serial.println((CIRCLE_LAP_DURATION_MS * CIRCLE_LAPS) / 1000);
+  Serial.print(" laps="); Serial.println(CIRCLE_LAPS);
 }
 
-void calculateCircleTarget(float progress)
+void calculatePolygonTarget(uint32_t elapsedMs)
 {
-  if (progress < 0) progress = 0;
-  if (progress > 1) progress = 1;
+  static constexpr uint8_t CIRCLE_SEGMENTS = 8;
+  static constexpr uint32_t SEGMENT_DURATION_MS = 2500; // 2.5s per stop-and-go point
+
+  uint32_t segmentIndex = elapsedMs / SEGMENT_DURATION_MS;
+  // Always target the NEXT vertex so we immediately start moving
+  float targetSegment = (float)(segmentIndex + 1);
+
   const float direction = CIRCLE_TO_PILOT_RIGHT ? 1.0f : -1.0f;
-  const float totalSeconds =
-    (CIRCLE_LAP_DURATION_MS * CIRCLE_LAPS) * 0.001f;
-  const float rampSeconds = CIRCLE_RAMP_DURATION_MS * 0.001f;
-  const float elapsedSeconds = progress * totalSeconds;
-  const float cruiseAngularRate =
-    TWO_PI_F * CIRCLE_LAPS / (totalSeconds - rampSeconds);
-  const float pi = 0.5f * TWO_PI_F;
-  float travelledAngle;
-  float unsignedAngularRate;
-  if (elapsedSeconds < rampSeconds) {
-    const float phase = pi * elapsedSeconds / rampSeconds;
-    travelledAngle = cruiseAngularRate *
-      (0.5f * elapsedSeconds - rampSeconds * sinf(phase) / (2.0f * pi));
-    unsignedAngularRate = cruiseAngularRate * 0.5f * (1.0f - cosf(phase));
-  } else if (elapsedSeconds > totalSeconds - rampSeconds) {
-    const float decelSeconds = elapsedSeconds - (totalSeconds - rampSeconds);
-    const float phase = pi * decelSeconds / rampSeconds;
-    travelledAngle = cruiseAngularRate * (totalSeconds - 1.5f * rampSeconds) +
-      cruiseAngularRate *
-      (0.5f * decelSeconds + rampSeconds * sinf(phase) / (2.0f * pi));
-    unsignedAngularRate = cruiseAngularRate * 0.5f * (1.0f + cosf(phase));
-  } else {
-    travelledAngle = cruiseAngularRate * (elapsedSeconds - 0.5f * rampSeconds);
-    unsignedAngularRate = cruiseAngularRate;
-  }
-  const float angle = direction * travelledAngle;
-  const float angularRate = direction * unsignedAngularRate;
-  const float radialN = -direction * rightN;
-  const float radialE = -direction * rightE;
+  const float angle = direction * targetSegment * (TWO_PI_F / CIRCLE_SEGMENTS);
+
+  const float radialN = -rightN;
+  const float radialE = -rightE;
   const float cosine = cosf(angle);
   const float sine = sinf(angle);
-  targetX = centerX + CIRCLE_RADIUS_M *
-            (radialN * cosine + forwardN * sine * direction);
-  targetY = centerY + CIRCLE_RADIUS_M *
-            (radialE * cosine + forwardE * sine * direction);
+
+  targetX = centerX + CIRCLE_RADIUS_M * (radialN * cosine + forwardN * sine * direction);
+  targetY = centerY + CIRCLE_RADIUS_M * (radialE * cosine + forwardE * sine * direction);
   targetZ = startZ;
-  targetVx = CIRCLE_RADIUS_M * angularRate *
-             (-radialN * sine + forwardN * cosine * direction);
-  targetVy = CIRCLE_RADIUS_M * angularRate *
-             (-radialE * sine + forwardE * cosine * direction);
+
+  // Set feedforward velocity to 0 to force the PID controller to stop at the vertex
+  targetVx = 0.0f;
+  targetVy = 0.0f;
 }
 
 void sendTarget()
@@ -886,11 +857,12 @@ void updateCircle()
   }
 
   if (circleState == CircleState::CIRCLE) {
-    const uint32_t durationMs = CIRCLE_LAP_DURATION_MS * CIRCLE_LAPS;
+    static constexpr uint8_t CIRCLE_SEGMENTS = 8;
+    static constexpr uint32_t SEGMENT_DURATION_MS = 2500;
+    const uint32_t durationMs = SEGMENT_DURATION_MS * CIRCLE_SEGMENTS * CIRCLE_LAPS;
     const uint32_t elapsedMs = nowMs - circleStartedMs;
-    const float progress = elapsedMs >= durationMs ? 1.0f :
-                           (float)elapsedMs / (float)durationMs;
-    calculateCircleTarget(progress);
+
+    calculatePolygonTarget(elapsedMs);
     refreshTarget();
     if (elapsedMs >= durationMs) {
       targetX = startX; targetY = startY; targetZ = startZ;
