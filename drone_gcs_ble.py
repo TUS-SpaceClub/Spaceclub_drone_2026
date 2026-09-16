@@ -4,6 +4,9 @@ import math
 import threading
 import asyncio
 import time
+import os
+import csv
+import datetime
 from bleak import BleakClient, BleakScanner
 
 # =====================================================
@@ -50,7 +53,23 @@ class ModernDroneGCS(ctk.CTk):
         self.flow_qual = 0
         self.reject_reason = "NONE"
         
-        # --- Metrics & FPS ---
+        # --- CSV Logging Setup ---
+        self.log_dir = "flight_logs"
+        if not os.path.exists(self.log_dir):
+            os.makedirs(self.log_dir)
+        
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.csv_path = os.path.join(self.log_dir, f"flight_log_{timestamp}.csv")
+        self.csv_file = open(self.csv_path, mode='w', newline='', encoding='utf-8')
+        self.csv_writer = csv.writer(self.csv_file)
+        self.csv_writer.writerow([
+            "Time", "Armed", "Mode", "Rel_X_m", "Rel_Y_m", 
+            "Rel_Alt_m", "Yaw_rad", "Roll_rad", "Pitch_rad", 
+            "Raw_X", "Raw_Y"
+        ])
+        self.csv_file.flush()
+        
+        # --- Async Loop Setup ---
         self.packet_count = 0
         self.telemetry_hz = 0.0
         self.last_fps_time = time.time()
@@ -449,6 +468,26 @@ class ModernDroneGCS(ctk.CTk):
                 self.pos_y = dx * sin_y + dy * cos_y
                 
                 self.yaw = self.raw_yaw - self.yaw_offset
+                
+                # --- Write to CSV Log ---
+                try:
+                    t_str = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+                    self.csv_writer.writerow([
+                        t_str,
+                        self.is_armed,
+                        self.flight_mode,
+                        round(self.pos_x, 3),
+                        round(self.pos_y, 3),
+                        round(self.altitude, 3),
+                        round(self.yaw, 3),
+                        round(self.roll, 3),
+                        round(self.pitch, 3),
+                        round(self.raw_pos_x, 3),
+                        round(self.raw_pos_y, 3)
+                    ])
+                    self.csv_file.flush()
+                except Exception as e:
+                    pass
                 
                 # Trigger a UI update on the main thread
                 self.after(0, self.update_ui_elements)
