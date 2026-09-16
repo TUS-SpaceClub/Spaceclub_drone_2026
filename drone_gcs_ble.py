@@ -214,38 +214,67 @@ class ModernDroneGCS(ctk.CTk):
         self.hud_canvas.create_line(cx, cy-10, cx, cy+10, fill="#F1C40F", width=3)
 
     def update_radar(self):
-        """Draw the relative position of the drone on the Radar canvas."""
+        """Draw the relative position of the drone on the competition field map."""
         self.radar_canvas.delete("grid")
         cw, ch = 600, 600
-        cx, cy = 300, 300
-        scale = 30 # 1m = 30px, 10m radius = 300px (covers 20x20m total)
         
-        self.radar_canvas.create_line(cx, 0, cx, ch, fill="#333333", tags="grid")
-        self.radar_canvas.create_line(0, cy, cw, cy, fill="#333333", tags="grid")
+        # Field dimensions (meters)
+        field_w = 42
+        field_h = 30
+        scale = 13 # 1m = 13px (Field is 546x390px)
         
-        # Distance Rings (2m, 4m, 6m, 8m, 10m)
-        for m in [2, 4, 6, 8, 10]:
-            r = m * scale
-            self.radar_canvas.create_oval(cx-r, cy-r, cx+r, cy+r, outline="#444444", dash=(2, 4), tags="grid")
-            self.radar_canvas.create_text(cx+r, cy-10, text=f"{m}m", fill="#888888", font=("Arial", 10), tags="grid")
+        # Center the field on the canvas
+        off_x = (cw - (field_w * scale)) / 2
+        off_y = (ch - (field_h * scale)) / 2
+        
+        # Helper to convert Map coords (mx, my) to Canvas coords
+        def pt(mx, my):
+            return off_x + mx * scale, off_y + my * scale
             
-        self.radar_canvas.create_text(cw-20, cy+15, text="+10m", fill="#888888", font=("Arial", 10), tags="grid")
-        self.radar_canvas.create_text(20, cy+15, text="-10m", fill="#888888", font=("Arial", 10), tags="grid")
+        # Draw Field Boundaries
+        self.radar_canvas.create_rectangle(*pt(0,0), *pt(42,30), outline="#555555", fill="#111111", tags="grid")
         
-        # Drone Position Plot
-        plot_x = cx + (self.pos_y * scale)
-        plot_y = cy - (self.pos_x * scale)
+        # Draw Marginal Areas (Top & Bottom 2m)
+        self.radar_canvas.create_rectangle(*pt(0,0), *pt(42,2), fill="#222222", outline="#444444", tags="grid")
+        self.radar_canvas.create_rectangle(*pt(0,28), *pt(42,30), fill="#222222", outline="#444444", tags="grid")
         
-        # Draw drone arrow pointing to current yaw
-        size = 15
+        # Draw Takeoff Area 1 (Left 10m) & Area 2 (Right 10m)
+        self.radar_canvas.create_rectangle(*pt(0,2), *pt(10,28), fill="#1A1A1A", outline="#444444", tags="grid")
+        self.radar_canvas.create_rectangle(*pt(32,2), *pt(42,28), fill="#1A1A1A", outline="#444444", tags="grid")
+        
+        # Draw Mission Area (Middle 22m)
+        self.radar_canvas.create_rectangle(*pt(10,2), *pt(32,28), fill="#112211", outline="#444444", tags="grid")
+        
+        # Draw Runways in Area 1 (Left)
+        # Takeoff Runway (Center is at Y=13, approx 8x2m)
+        self.radar_canvas.create_rectangle(*pt(1,12), *pt(9,14), fill="#444444", tags="grid")
+        # Auto-landing Runway (Y=20, 9x3m)
+        self.radar_canvas.create_rectangle(*pt(1,19), *pt(10,22), fill="#444444", tags="grid")
+        
+        # Draw Target Circle in Mission Area (Radius 7m, centered in mission area: X=21, Y=15)
+        self.radar_canvas.create_oval(*pt(21-7, 15-7), *pt(21+7, 15+7), outline="#00FF00", dash=(4,4), tags="grid")
+        # Draw Drop Zone Rectangle
+        self.radar_canvas.create_rectangle(*pt(19, 10), *pt(23, 20), outline="#FFFF00", dash=(2,2), tags="grid")
+
+        # Drone coordinates mapping
+        # Assume Takeoff was at Area 1 Runway Center: Map X = 5.0, Map Y = 13.0
+        # Drone NED: Forward(X) = Map Right(+X), Right(Y) = Map Down(+Y)
+        drone_map_x = 5.0 + self.pos_x
+        drone_map_y = 13.0 + self.pos_y
+        
+        cx, cy = pt(drone_map_x, drone_map_y)
+        
+        # Draw Drone Trajectory Trail (Optional, maybe future)
+        
+        # Draw Drone Polygon
         yaw = self.yaw
-        
-        p1_x = plot_x + size * math.sin(yaw)
-        p1_y = plot_y - size * math.cos(yaw)
-        p2_x = plot_x + size * math.sin(yaw - 2.443)
-        p2_y = plot_y - size * math.cos(yaw - 2.443)
-        p3_x = plot_x + size * math.sin(yaw + 2.443)
-        p3_y = plot_y - size * math.cos(yaw + 2.443)
+        size = 12
+        p1_x = cx + size * math.sin(yaw)
+        p1_y = cy - size * math.cos(yaw)
+        p2_x = cx - size * math.cos(yaw - 0.5)
+        p2_y = cy - size * math.sin(yaw - 0.5)
+        p3_x = cx + size * math.cos(yaw + 0.5)
+        p3_y = cy + size * math.sin(yaw + 0.5)
         
         self.radar_canvas.delete("drone")
         self.radar_canvas.create_polygon(p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, fill="#00FF00", tags="drone")
