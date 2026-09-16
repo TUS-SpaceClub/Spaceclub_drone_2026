@@ -34,8 +34,11 @@ class ModernDroneGCS(ctk.CTk):
         self.pos_x = 0.0
         self.pos_y = 0.0
         self.altitude = 0.0
+        self.raw_altitude = 0.0
+        self.alt_offset = 0.0
         self.drone_state = 0
         self.is_armed = 0
+        self.was_armed = 0
         self.flight_mode = "UNKNOWN"
         self.failsafe = 0
         self.flow_qual = 0
@@ -215,19 +218,19 @@ class ModernDroneGCS(ctk.CTk):
         self.radar_canvas.delete("grid")
         cw, ch = 600, 600
         cx, cy = 300, 300
-        scale = 50 # 1m = 50px, covers 6m radius total
+        scale = 30 # 1m = 30px, 10m radius = 300px (covers 20x20m total)
         
         self.radar_canvas.create_line(cx, 0, cx, ch, fill="#333333", tags="grid")
         self.radar_canvas.create_line(0, cy, cw, cy, fill="#333333", tags="grid")
         
-        # Distance Rings
-        for m in [1, 2, 3, 4, 5]:
+        # Distance Rings (2m, 4m, 6m, 8m, 10m)
+        for m in [2, 4, 6, 8, 10]:
             r = m * scale
             self.radar_canvas.create_oval(cx-r, cy-r, cx+r, cy+r, outline="#444444", dash=(2, 4), tags="grid")
             self.radar_canvas.create_text(cx+r, cy-10, text=f"{m}m", fill="#888888", font=("Arial", 10), tags="grid")
             
-        self.radar_canvas.create_text(cw-20, cy+15, text="+6m", fill="#888888", font=("Arial", 10), tags="grid")
-        self.radar_canvas.create_text(20, cy+15, text="-6m", fill="#888888", font=("Arial", 10), tags="grid")
+        self.radar_canvas.create_text(cw-20, cy+15, text="+10m", fill="#888888", font=("Arial", 10), tags="grid")
+        self.radar_canvas.create_text(20, cy+15, text="-10m", fill="#888888", font=("Arial", 10), tags="grid")
         
         # Drone Position Plot
         plot_x = cx + (self.pos_y * scale)
@@ -346,7 +349,7 @@ class ModernDroneGCS(ctk.CTk):
                 self.yaw = float(parts[3])
                 self.pos_x = float(parts[4])
                 self.pos_y = float(parts[5])
-                self.altitude = float(parts[6]) 
+                self.raw_altitude = float(parts[6]) 
                 self.drone_state = int(parts[7])
                 
                 if len(parts) >= 13:
@@ -355,6 +358,13 @@ class ModernDroneGCS(ctk.CTk):
                     self.failsafe = int(parts[10])
                     self.flow_qual = int(parts[11])
                     self.reject_reason = parts[12]
+                    
+                    # Zero altitude on arming
+                    if not self.was_armed and self.is_armed:
+                        self.alt_offset = self.raw_altitude
+                    self.was_armed = self.is_armed
+
+                self.altitude = self.raw_altitude - self.alt_offset
                 
                 # Trigger a UI update on the main thread
                 self.after(0, self.update_ui_elements)
