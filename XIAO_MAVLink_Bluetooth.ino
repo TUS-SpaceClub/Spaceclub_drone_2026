@@ -201,7 +201,7 @@ float wrapAngle(float angle)
 bool fcFresh() { return fresh(lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS); }
 bool fcArmed() { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
 bool fcInGuided() { return fcCustomMode == COPTER_MODE_GUIDED; }
-bool isHoverMode() { return isHoverMode() || fcCustomMode == COPTER_MODE_LOITER; }
+bool isHoverMode() { return fcCustomMode == COPTER_MODE_ALT_HOLD || fcCustomMode == COPTER_MODE_LOITER; }
 
 bool rcFresh()
 {
