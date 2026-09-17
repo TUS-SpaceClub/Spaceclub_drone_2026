@@ -326,6 +326,27 @@ class ModernDroneGCS(ctk.CTk):
         
         cx, cy = pt(drone_map_x, drone_map_y)
         
+        # Draw Drone Trajectory Trail
+        # Only record trajectory if armed, and clear it when newly armed
+        if self.is_armed:
+            if not getattr(self, "trajectory", None):
+                self.trajectory = []
+            
+            # Add point if moved at least 2 pixels (10cm) to save memory
+            if not self.trajectory:
+                self.trajectory.append((cx, cy))
+            else:
+                last_cx, last_cy = self.trajectory[-1]
+                if (cx - last_cx)**2 + (cy - last_cy)**2 > 4:
+                    self.trajectory.append((cx, cy))
+        elif not self.was_armed:
+            # Not armed and wasn't armed (e.g. startup). Do nothing to preserve last flight trail.
+            pass
+            
+        if getattr(self, "trajectory", None) and len(self.trajectory) > 1:
+            flat_coords = [coord for pt in self.trajectory for coord in pt]
+            self.radar_canvas.create_line(*flat_coords, fill="#00FFFF", width=2, tags="grid")
+
         # Draw Drone Polygon
         yaw = self.yaw
         size = 12
@@ -454,6 +475,7 @@ class ModernDroneGCS(ctk.CTk):
                         self.pos_x_offset = self.raw_pos_x
                         self.pos_y_offset = self.raw_pos_y
                         self.yaw_offset = self.raw_yaw
+                        self.trajectory = []
                     self.was_armed = self.is_armed
 
                 self.altitude = self.raw_altitude - self.alt_offset

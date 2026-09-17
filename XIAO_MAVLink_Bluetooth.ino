@@ -34,6 +34,7 @@ static const uint8_t XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
 
 static const uint32_t COPTER_MODE_STABILIZE = 0;
 static const uint32_t COPTER_MODE_ALT_HOLD = 2;
+static const uint32_t COPTER_MODE_LOITER = 5;
 static const uint32_t COPTER_MODE_GUIDED = 4;
 
 // Configure the three-position switch as Stabilize / AltHold / AltHold.
@@ -200,6 +201,7 @@ float wrapAngle(float angle)
 bool fcFresh() { return fresh(lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS); }
 bool fcArmed() { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
 bool fcInGuided() { return fcCustomMode == COPTER_MODE_GUIDED; }
+bool isHoverMode() { return isHoverMode() || fcCustomMode == COPTER_MODE_LOITER; }
 
 bool rcFresh()
 {
@@ -354,11 +356,11 @@ void sendGuidedMode()
                   (float)COPTER_MODE_GUIDED);
 }
 
-void sendAltHoldMode()
+void sendHoverMode()
 {
   sendCommandLong(MAV_CMD_DO_SET_MODE,
                   (float)MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-                  (float)COPTER_MODE_ALT_HOLD);
+                  (float)COPTER_MODE_LOITER);
 }
 
 void setState(CircleState state, const char *label)
@@ -408,9 +410,9 @@ void beginAltHoldReturn(const char *reason)
   altHoldRequestMs = millis();
   modeRequestSequence = heartbeatSequence;
   if (fcFresh() && rcFresh() && !fcFailsafe &&
-      (fcInGuided() || fcCustomMode == COPTER_MODE_ALT_HOLD) &&
+      (fcInGuided() || isHoverMode()) &&
       rcPwm[MODE_SWITCH_CHANNEL - 1] > MODE_SWITCH_STABILIZE_MAX_US) {
-    sendAltHoldMode();
+    sendHoverMode();
   }
   setState(CircleState::WAIT_ALT_HOLD, reason);
 }
@@ -450,7 +452,7 @@ bool startConditionsReady()
     Serial.println("[START REJECT] " + rejectReason);
     return false;
   }
-  if (fcCustomMode != COPTER_MODE_ALT_HOLD) {
+  if (!isHoverMode()) {
     rejectReason = "FC is not in AltHold";
     Serial.println("[START REJECT] " + rejectReason);
     return false;
@@ -523,7 +525,7 @@ bool startConditionsReady()
 bool benchConditionsReady()
 {
   if (!fcFresh() || !rcFresh() || fcFailsafe) return false;
-  if (fcArmed() || fcCustomMode != COPTER_MODE_ALT_HOLD) return false;
+  if (fcArmed() || !isHoverMode()) return false;
   // Bench test is intentionally permitted close to the floor.
   return distanceCm <= 25;
 }
@@ -583,7 +585,7 @@ void updateModeSwitchTrigger()
   }
   triggerResetSinceMs = 0;
   if (modePwm < MODE_SWITCH_TRIGGER_MIN_US || !triggerArmed ||
-      fcCustomMode != COPTER_MODE_ALT_HOLD) {
+      !isHoverMode()) {
     triggerHighSinceMs = 0;
     return;
   }
@@ -763,13 +765,13 @@ void updateCircle()
   if (circleState == CircleState::WAIT_ALT_HOLD ||
       circleState == CircleState::RETURN_FAILED) {
     if (heartbeatSequence != modeRequestSequence &&
-        fcCustomMode == COPTER_MODE_ALT_HOLD) {
+        isHoverMode()) {
       autonomousControlActive = false;
       benchRun = false;
       forceRedLed = true;
       setState(CircleState::COMPLETE, "ALT_HOLD_CONFIRMED");
     } else if (heartbeatSequence != modeRequestSequence &&
-               !fcInGuided() && fcCustomMode != COPTER_MODE_ALT_HOLD) {
+               !fcInGuided() && !isHoverMode()) {
       autonomousControlActive = false;
       benchRun = false;
       forceRedLed = true;
@@ -780,7 +782,7 @@ void updateCircle()
           rcPwm[MODE_SWITCH_CHANNEL - 1] > MODE_SWITCH_STABILIZE_MAX_US) {
         altHoldAttempts++;
         altHoldRequestMs = nowMs;
-        sendAltHoldMode();
+        sendHoverMode();
         Serial.println("[CIRCLE] retrying AltHold; no LAND fallback");
       } else {
         setState(CircleState::RETURN_FAILED,
@@ -828,7 +830,7 @@ void updateCircle()
         setState(CircleState::ENTRY_HOLD, "ENTRY_HOLD_3S");
         sendTarget();
       }
-    } else if (fcCustomMode != COPTER_MODE_ALT_HOLD && !fcInGuided()) {
+    } else if (!isHoverMode() && !fcInGuided()) {
       autonomousControlActive = false;
       forceRedLed = true;
       setState(CircleState::ABORTED, "PILOT_MODE_OVERRIDE");
@@ -1154,6 +1156,7 @@ void loop()
       String modeStr = "UNKNOWN";
       if (fcCustomMode == COPTER_MODE_STABILIZE) modeStr = "STB";
       else if (fcCustomMode == COPTER_MODE_ALT_HOLD) modeStr = "ALT";
+      else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
       else if (fcCustomMode == COPTER_MODE_GUIDED) modeStr = "GUI";
       
       // timeMs, rollRad, pitchRad, yawRad, X, Y, Alt, state, armed, mode, failsafe, flowQual, rejectReason
