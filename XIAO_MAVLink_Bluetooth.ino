@@ -651,19 +651,31 @@ void calculatePolygonTarget(uint32_t elapsedMs)
   static constexpr uint32_t SEGMENT_DURATION_MS = 2500; // 2.5s per stop-and-go point
 
   uint32_t segmentIndex = elapsedMs / SEGMENT_DURATION_MS;
-  // Always target the NEXT vertex so we immediately start moving
-  float targetSegment = (float)(segmentIndex + 1);
+  // For Figure 8, one lap is 16 segments (two circles)
+  uint32_t lapSegmentIndex = segmentIndex % 16;
+  bool isRightCircle = (lapSegmentIndex < CIRCLE_SEGMENTS);
 
-  const float direction = CIRCLE_TO_PILOT_RIGHT ? 1.0f : -1.0f;
+  float targetSegment = (float)(lapSegmentIndex + 1);
+  if (!isRightCircle) {
+    targetSegment -= CIRCLE_SEGMENTS;
+  }
+
+  const float direction = isRightCircle ? 1.0f : -1.0f;
   const float angle = direction * targetSegment * (TWO_PI_F / CIRCLE_SEGMENTS);
 
-  const float radialN = -rightN;
-  const float radialE = -rightE;
+  // Center of the current circle
+  float curCenterX = startX + CIRCLE_RADIUS_M * rightN * direction;
+  float curCenterY = startY + CIRCLE_RADIUS_M * rightE * direction;
+
+  // Radial vector from center to start point
+  float curRadialN = -rightN * direction;
+  float curRadialE = -rightE * direction;
+
   const float cosine = cosf(angle);
   const float sine = sinf(angle);
 
-  targetX = centerX + CIRCLE_RADIUS_M * (radialN * cosine + forwardN * sine * direction);
-  targetY = centerY + CIRCLE_RADIUS_M * (radialE * cosine + forwardE * sine * direction);
+  targetX = curCenterX + CIRCLE_RADIUS_M * (curRadialN * cosine + forwardN * sine * direction);
+  targetY = curCenterY + CIRCLE_RADIUS_M * (curRadialE * cosine + forwardE * sine * direction);
   targetZ = startZ;
 
   // Set feedforward velocity to 0 to force the PID controller to stop at the vertex
