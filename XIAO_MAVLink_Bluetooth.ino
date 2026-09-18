@@ -18,7 +18,7 @@ BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteW
 #define ENABLE_CIRCLE_FLIGHT 1
 #endif
 
-static constexpr uint8_t CIRCLE_LAPS = 1;            // regulation scores up to 2
+static constexpr uint8_t CIRCLE_LAPS = 2;            // regulation scores up to 2
 static constexpr float CIRCLE_RADIUS_M = 1.70f;      // regulation margin above about 1.5 m
 static constexpr bool CIRCLE_TO_PILOT_RIGHT = true;
 
