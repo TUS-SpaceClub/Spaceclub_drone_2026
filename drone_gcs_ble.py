@@ -143,10 +143,16 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_radar = ctk.CTkLabel(self.left_panel, text="RADAR / RELATIVE POSITION", font=ctk.CTkFont(size=18, weight="bold"))
         self.lbl_radar.pack(pady=(10,0))
 
-        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=900, bg="#1a1a1a", highlightthickness=0)
+        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=750, bg="#1a1a1a", highlightthickness=0)
         self.radar_canvas.pack(pady=10, expand=True)
         # Dummy drone dot (will be replaced by polygon on update)
         self.drone_dot = self.radar_canvas.create_oval(0, 0, 0, 0, fill="#00FF00")
+
+        self.btn_mission_start = ctk.CTkButton(self.left_panel, text="MISSION START", fg_color="#27AE60", hover_color="#1E8449", command=self.toggle_mission)
+        self.btn_mission_start.pack(pady=(10, 5), padx=20, fill="x")
+
+        self.lbl_mission_timer = ctk.CTkLabel(self.left_panel, text="00:00.0", font=ctk.CTkFont(size=32, weight="bold"), text_color="#F1C40F")
+        self.lbl_mission_timer.pack(pady=(0, 10))
 
     def _setup_right_panel_hud(self):
         """Setup the top half of the right panel containing HUD and Altitude metrics."""
@@ -214,6 +220,27 @@ class ModernDroneGCS(ctk.CTk):
     # Drawing & Rendering
     # =================================================
 
+    def toggle_mission(self):
+        if not hasattr(self, 'is_mission_running') or not self.is_mission_running:
+            self.is_mission_running = True
+            self.mission_start_time = time.time()
+            self.btn_mission_start.configure(text="MISSION STOP", fg_color="#C0392B", hover_color="#922B21")
+            self.log_msg("Mission Timer Started")
+            self.update_timer()
+        else:
+            self.is_mission_running = False
+            self.btn_mission_start.configure(text="MISSION START", fg_color="#27AE60", hover_color="#1E8449")
+            self.log_msg("Mission Timer Stopped")
+
+    def update_timer(self):
+        if hasattr(self, 'is_mission_running') and self.is_mission_running:
+            elapsed = time.time() - self.mission_start_time
+            mins = int(elapsed // 60)
+            secs = int(elapsed % 60)
+            msecs = int((elapsed * 10) % 10)
+            self.lbl_mission_timer.configure(text=f"{mins:02d}:{secs:02d}.{msecs}")
+            self.after(100, self.update_timer)
+
     def log_msg(self, msg):
         self.log_box.insert("end", f"> {msg}\n")
         self.log_box.see("end")
@@ -261,12 +288,12 @@ class ModernDroneGCS(ctk.CTk):
     def update_radar(self):
         """Draw the relative position of the drone on the competition field map."""
         self.radar_canvas.delete("grid")
-        cw, ch = 750, 900
+        cw, ch = 750, 750
 
         # Field dimensions (Rotated: Width=30m, Height=42m)
         field_w = 30
         field_h = 42
-        scale = 20 # 1m = 20px (Field is 600x840px)
+        scale = 17 # 1m = 17px to fit in 750px height
 
         # Center the field on the canvas
         off_x = (cw - (field_w * scale)) / 2
