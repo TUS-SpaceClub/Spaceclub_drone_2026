@@ -31,7 +31,7 @@ class ModernDroneGCS(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("DRONE_CONTROL")
-        self.geometry("1400x1000")
+        self.geometry("1200x850")
 
         # --- Drone Telemetry State ---
         self.pitch = 0.0
@@ -143,7 +143,7 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_radar = ctk.CTkLabel(self.left_panel, text="RADAR / RELATIVE POSITION", font=ctk.CTkFont(size=18, weight="bold"))
         self.lbl_radar.pack(pady=(10,0))
 
-        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=750, bg="#1a1a1a", highlightthickness=0)
+        self.radar_canvas = tk.Canvas(self.left_panel, width=650, height=600, bg="#1a1a1a", highlightthickness=0)
         self.radar_canvas.pack(pady=10, expand=True)
         # Dummy drone dot (will be replaced by polygon on update)
         self.drone_dot = self.radar_canvas.create_oval(0, 0, 0, 0, fill="#00FF00")
@@ -288,12 +288,12 @@ class ModernDroneGCS(ctk.CTk):
     def update_radar(self):
         """Draw the relative position of the drone on the competition field map."""
         self.radar_canvas.delete("grid")
-        cw, ch = 750, 750
+        cw, ch = 650, 600
 
         # Field dimensions (Rotated: Width=30m, Height=42m)
         field_w = 30
         field_h = 42
-        scale = 17 # 1m = 17px to fit in 750px height
+        scale = 14 # 1m = 14px to fit in 600px height
 
         # Center the field on the canvas
         off_x = (cw - (field_w * scale)) / 2
