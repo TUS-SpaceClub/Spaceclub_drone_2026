@@ -35,7 +35,6 @@ static const uint8_t XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
 static const uint32_t COPTER_MODE_STABILIZE = 0;
 static const uint32_t COPTER_MODE_ALT_HOLD = 2;
 static const uint32_t COPTER_MODE_LOITER = 5;
-static const uint32_t COPTER_MODE_LOITER = 5;
 static const uint32_t COPTER_MODE_FLOWHOLD = 22;
 static const uint32_t COPTER_MODE_GUIDED = 4;
 
@@ -203,8 +202,7 @@ float wrapAngle(float angle)
 bool fcFresh() { return fresh(lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS); }
 bool fcArmed() { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
 bool fcInGuided() { return fcCustomMode == COPTER_MODE_GUIDED; }
-bool isHoverMode() { return isHoverMode() || fcCustomMode == COPTER_MODE_LOITER; }
-bool isHoverMode() { return isHoverMode() || fcCustomMode == COPTER_MODE_LOITER || fcCustomMode == COPTER_MODE_FLOWHOLD; }
+bool isHoverMode() { return fcCustomMode == COPTER_MODE_ALT_HOLD || fcCustomMode == COPTER_MODE_LOITER || fcCustomMode == COPTER_MODE_FLOWHOLD; }
 
 bool rcFresh()
 {
@@ -1171,7 +1169,6 @@ void loop()
       String modeStr = "UNKNOWN";
       if (fcCustomMode == COPTER_MODE_STABILIZE) modeStr = "STB";
       else if (fcCustomMode == COPTER_MODE_ALT_HOLD) modeStr = "ALT";
-      else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
       else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
       else if (fcCustomMode == COPTER_MODE_FLOWHOLD) modeStr = "FLW";
       else if (fcCustomMode == COPTER_MODE_GUIDED) modeStr = "GUI";
