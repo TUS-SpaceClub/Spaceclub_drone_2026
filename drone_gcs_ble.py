@@ -53,6 +53,10 @@ class ModernDroneGCS(ctk.CTk):
         self.flow_qual = 0
         self.reject_reason = "NONE"
         
+        # --- Mission Timer State ---
+        self.mission_start_time = None
+        self.is_mission_running = False
+        
         # --- CSV Logging Setup ---
         self.log_dir = "flight_logs"
         if not os.path.exists(self.log_dir):
@@ -123,10 +127,16 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_radar = ctk.CTkLabel(self.left_panel, text="RADAR / RELATIVE POSITION", font=ctk.CTkFont(size=18, weight="bold"))
         self.lbl_radar.pack(pady=(10,0))
         
-        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=900, bg="#1a1a1a", highlightthickness=0)
+        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=750, bg="#1a1a1a", highlightthickness=0)
         self.radar_canvas.pack(pady=10, expand=True)
         # Dummy drone dot (will be replaced by polygon on update)
         self.drone_dot = self.radar_canvas.create_oval(0, 0, 0, 0, fill="#00FF00")
+        
+        self.btn_mission_start = ctk.CTkButton(self.left_panel, text="MISSION START", fg_color="#27AE60", hover_color="#1E8449", command=self.toggle_mission)
+        self.btn_mission_start.pack(pady=(10, 5), padx=20, fill="x")
+
+        self.lbl_mission_timer = ctk.CTkLabel(self.left_panel, text="00:00.0", font=ctk.CTkFont(size=32, weight="bold"), text_color="#F1C40F")
+        self.lbl_mission_timer.pack(pady=(0, 10))
         
     def _setup_right_panel_hud(self):
         """Setup the top half of the right panel containing HUD and Altitude metrics."""
@@ -198,6 +208,27 @@ class ModernDroneGCS(ctk.CTk):
         self.log_box.insert("end", f"> {msg}\n")
         self.log_box.see("end")
 
+    def toggle_mission(self):
+        if not self.is_mission_running:
+            self.is_mission_running = True
+            self.mission_start_time = time.time()
+            self.btn_mission_start.configure(text="MISSION STOP", fg_color="#C0392B", hover_color="#922B21")
+            self.log_msg("Mission Timer Started")
+            self.update_timer()
+        else:
+            self.is_mission_running = False
+            self.btn_mission_start.configure(text="MISSION START", fg_color="#27AE60", hover_color="#1E8449")
+            self.log_msg("Mission Timer Stopped")
+
+    def update_timer(self):
+        if self.is_mission_running and self.mission_start_time is not None:
+            elapsed = time.time() - self.mission_start_time
+            mins = int(elapsed // 60)
+            secs = int(elapsed % 60)
+            decis = int((elapsed * 10) % 10)
+            self.lbl_mission_timer.configure(text=f"{mins:02d}:{secs:02d}.{decis}")
+            self.after(100, self.update_timer)
+
     def draw_hud(self):
         """Draw the Head-Up Display showing artificial horizon (Pitch/Roll)."""
         self.hud_canvas.delete("all")
@@ -241,12 +272,12 @@ class ModernDroneGCS(ctk.CTk):
     def update_radar(self):
         """Draw the relative position of the drone on the competition field map."""
         self.radar_canvas.delete("grid")
-        cw, ch = 750, 900
+        cw, ch = 750, 750
         
         # Field dimensions (Rotated: Width=30m, Height=42m)
         field_w = 30
         field_h = 42
-        scale = 20 # 1m = 20px (Field is 600x840px)
+        scale = 17 # 1m = 17px to fit in 750px height
         
         # Center the field on the canvas
         off_x = (cw - (field_w * scale)) / 2
@@ -326,27 +357,6 @@ class ModernDroneGCS(ctk.CTk):
         
         cx, cy = pt(drone_map_x, drone_map_y)
         
-        # Draw Drone Trajectory Trail
-        # Only record trajectory if armed, and clear it when newly armed
-        if self.is_armed:
-            if not getattr(self, "trajectory", None):
-                self.trajectory = []
-            
-            # Add point if moved at least 2 pixels (10cm) to save memory
-            if not self.trajectory:
-                self.trajectory.append((cx, cy))
-            else:
-                last_cx, last_cy = self.trajectory[-1]
-                if (cx - last_cx)**2 + (cy - last_cy)**2 > 4:
-                    self.trajectory.append((cx, cy))
-        elif not self.was_armed:
-            # Not armed and wasn't armed (e.g. startup). Do nothing to preserve last flight trail.
-            pass
-            
-        if getattr(self, "trajectory", None) and len(self.trajectory) > 1:
-            flat_coords = [coord for pt in self.trajectory for coord in pt]
-            self.radar_canvas.create_line(*flat_coords, fill="#00FFFF", width=2, tags="grid")
-
         # Draw Drone Polygon
         yaw = self.yaw
         size = 12
@@ -375,7 +385,6 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_reject.configure(text=f"REJECT REASON: {self.reject_reason}")
         self.draw_hud()
         self.update_radar()
-
 
     # =================================================
     # BLE Async Communication & Logic
@@ -475,7 +484,6 @@ class ModernDroneGCS(ctk.CTk):
                         self.pos_x_offset = self.raw_pos_x
                         self.pos_y_offset = self.raw_pos_y
                         self.yaw_offset = self.raw_yaw
-                        self.trajectory = []
                     self.was_armed = self.is_armed
 
                 self.altitude = self.raw_altitude - self.alt_offset
