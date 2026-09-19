@@ -117,8 +117,8 @@ class ModernDroneGCS(ctk.CTk):
 
     def _setup_layout(self):
         """Configure main grid weights."""
-        self.grid_columnconfigure(0, weight=3) # Left panel (Radar) is bigger
-        self.grid_columnconfigure(1, weight=2) # Right panel
+        self.grid_columnconfigure(0, weight=1) # Extra window space goes to the map.
+        self.grid_columnconfigure(1, weight=0)
         self.grid_rowconfigure(1, weight=1)
 
     def _setup_header(self):
@@ -138,26 +138,34 @@ class ModernDroneGCS(ctk.CTk):
     def _setup_left_panel_radar(self):
         """Setup the left panel containing the large radar view."""
         self.left_panel = ctk.CTkFrame(self)
-        self.left_panel.grid(row=1, column=0, padx=20, pady=20, sticky="nsew")
+        self.left_panel.grid(row=1, column=0, padx=(10, 5), pady=10, sticky="nsew")
 
         self.lbl_radar = ctk.CTkLabel(self.left_panel, text="RADAR / RELATIVE POSITION", font=ctk.CTkFont(size=18, weight="bold"))
         self.lbl_radar.pack(pady=(10,0))
 
-        self.radar_canvas = tk.Canvas(self.left_panel, width=650, height=600, bg="#1a1a1a", highlightthickness=0)
-        self.radar_canvas.pack(pady=10, expand=True)
-        # Dummy drone dot (will be replaced by polygon on update)
-        self.drone_dot = self.radar_canvas.create_oval(0, 0, 0, 0, fill="#00FF00")
+        self.map_zoom = 2.0
+        toolbar = ctk.CTkFrame(self.left_panel, fg_color="transparent")
+        toolbar.pack(fill="x", padx=10, pady=5)
+        ctk.CTkButton(toolbar, text="−", width=36, command=lambda: self.set_map_zoom(self.map_zoom / 1.25)).pack(side="left", padx=2)
+        ctk.CTkButton(toolbar, text="＋", width=36, command=lambda: self.set_map_zoom(self.map_zoom * 1.25)).pack(side="left", padx=2)
+        ctk.CTkButton(toolbar, text="全体表示", width=78, command=lambda: self.set_map_zoom(1)).pack(side="left", padx=2)
+        self.lbl_map_zoom = ctk.CTkLabel(toolbar, text="2.0× / 機体を中心に表示")
+        self.lbl_map_zoom.pack(side="left", padx=8)
 
         self.btn_mission_start = ctk.CTkButton(self.left_panel, text="MISSION START", fg_color="#27AE60", hover_color="#1E8449", command=self.toggle_mission)
-        self.btn_mission_start.pack(pady=(10, 5), padx=20, fill="x")
+        self.btn_mission_start.pack(side="bottom", pady=(0, 8), padx=10, fill="x")
 
         self.lbl_mission_timer = ctk.CTkLabel(self.left_panel, text="00:00.0", font=ctk.CTkFont(size=32, weight="bold"), text_color="#F1C40F")
-        self.lbl_mission_timer.pack(pady=(0, 10))
+        self.lbl_mission_timer.pack(side="bottom", pady=0)
+
+        self.radar_canvas = tk.Canvas(self.left_panel, width=320, height=300, bg="#1a1a1a", highlightthickness=0)
+        self.radar_canvas.pack(padx=5, pady=5, fill="both", expand=True)
+        self.radar_canvas.bind("<Configure>", lambda event: self.update_radar())
 
     def _setup_right_panel_hud(self):
         """Setup the top half of the right panel containing HUD and Altitude metrics."""
         self.right_panel = ctk.CTkFrame(self)
-        self.right_panel.grid(row=1, column=1, padx=20, pady=20, sticky="nsew")
+        self.right_panel.grid(row=1, column=1, padx=(5, 10), pady=10, sticky="nsew")
 
         # HUD & Altitude Frame
         self.hud_frame = ctk.CTkFrame(self.right_panel, fg_color="transparent")
@@ -285,19 +293,22 @@ class ModernDroneGCS(ctk.CTk):
         self.hud_canvas.create_line(cx-20, cy, cx+20, cy, fill="#F1C40F", width=3)
         self.hud_canvas.create_line(cx, cy-10, cx, cy+10, fill="#F1C40F", width=3)
 
+    def set_map_zoom(self, zoom):
+        self.map_zoom = min(6.0, max(1.0, zoom))
+        self.lbl_map_zoom.configure(text=f"{self.map_zoom:.1f}× / " +
+                                   ("会場全体" if self.map_zoom == 1 else "機体を中心に表示"))
+        self.update_radar()
+
     def update_radar(self):
         """Draw the relative position of the drone on the competition field map."""
         self.radar_canvas.delete("grid")
-        cw, ch = 650, 600
-
-        # Field dimensions (Rotated: Width=30m, Height=42m)
-        field_w = 30
-        field_h = 42
-        scale = 14 # 1m = 14px to fit in 600px height
-
-        # Center the field on the canvas
-        off_x = (cw - (field_w * scale)) / 2
-        off_y = (ch - (field_h * scale)) / 2
+        cw = max(1, self.radar_canvas.winfo_width())
+        ch = max(1, self.radar_canvas.winfo_height())
+        # Include dimension labels in the full-field bounds; keep equal X/Y scale.
+        scale = min(cw / 36.0, ch / 47.0) * self.map_zoom
+        center_x, center_y = (14.0, 20.0) if self.map_zoom == 1 else (13.0 + self.pos_y, 36.5 - self.pos_x)
+        off_x = cw / 2 - center_x * scale
+        off_y = ch / 2 - center_y * scale
 
         def pt(mx, my):
             return off_x + mx * scale, off_y + my * scale
@@ -379,20 +390,20 @@ class ModernDroneGCS(ctk.CTk):
             if not getattr(self, "trajectory", None):
                 self.trajectory = []
 
-            # Add point if moved at least 2 pixels (10cm) to save memory
+            # Store metres, not pixels, so resizing/zooming never distorts the trail.
             if not self.trajectory:
-                self.trajectory.append((cx, cy))
+                self.trajectory.append((drone_map_x, drone_map_y))
             else:
-                last_cx, last_cy = self.trajectory[-1]
-                if (cx - last_cx)**2 + (cy - last_cy)**2 > 4:
-                    self.trajectory.append((cx, cy))
+                last_x, last_y = self.trajectory[-1]
+                if (drone_map_x - last_x)**2 + (drone_map_y - last_y)**2 > 0.01:
+                    self.trajectory.append((drone_map_x, drone_map_y))
                     self.trajectory = self.trajectory[-10000:]
         elif not self.was_armed:
             # Not armed and wasn't armed (e.g. startup). Do nothing to preserve last flight trail.
             pass
 
         if getattr(self, "trajectory", None) and len(self.trajectory) > 1:
-            flat_coords = [coord for pt in self.trajectory for coord in pt]
+            flat_coords = [coord for mx, my in self.trajectory for coord in pt(mx, my)]
             self.radar_canvas.create_line(*flat_coords, fill="#00FFFF", width=2, tags="grid")
 
         # Draw Drone Polygon
