@@ -1,3 +1,4 @@
+// �y�d�v�z2026�N ��s���{�R���i�q�R���{�j�{�ԂŎg�p�����ŏI�R�[�h�i22�ʊl���I�j
 #include <Arduino.h>
 #include <ArduinoBLE.h>
 #include <Adafruit_NeoPixel.h>
@@ -14,23 +15,23 @@ BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteW
 
 // --- Maneuver 1: Horizontal Circle (自動水平旋回) ---
 static constexpr float M1_RADIUS = 1.7f;
-static constexpr uint32_t M1_LAP_MS = 11000; // 約 1 m/s (10.6m / 11s)
+static constexpr uint32_t M1_LAP_MS = 11000; // 紁E1 m/s (10.6m / 11s)
 static constexpr uint8_t M1_LAPS = 2;        // 2周 (満点獲得用)
 static constexpr uint32_t M1_DURATION_MS = M1_LAP_MS * M1_LAPS;
 
-// --- Maneuver 2: Figure 8 (自動八の字飛行) ---
-// 大会ルール「右旋回1周 → 左旋回1周」に厳密に準拠した接円軌道
+// --- Maneuver 2: Figure 8 (自動�Eの字飛衁E ---
+// 大会ルール「右旋回1周 ↁE左旋回1周」に厳寁E��準拠した接冁E��道
 static constexpr float M2_RADIUS = 1.7f; 
-static constexpr uint32_t M2_LAP_MS = 11000; // 約 1 m/s
+static constexpr uint32_t M2_LAP_MS = 11000; // 紁E1 m/s
 static constexpr uint8_t M2_LAPS = 2;        // 右1周 + 左1周
 static constexpr uint32_t M2_DURATION_MS = M2_LAP_MS * M2_LAPS;
 
-// --- Maneuver 3: Climbing Circle (自動上昇旋回) ---
-// 大会ルール準拠：低空2周 → 上昇1周 → 高空2周 の合計5周
+// --- Maneuver 3: Climbing Circle (自動上�E旋回) ---
+// 大会ルール準拠�E�低空2周 ↁE上�E1周 ↁE高空2周 の合訁E周
 static constexpr float M3_RADIUS = 1.7f;
-static constexpr float M3_CLIMB_HEIGHT = 2.0f; // 2.0m上昇 (確実に3mポールを越えるため)
-static constexpr uint32_t M3_LAP_MS = 11000;   // 約 1 m/s
-static constexpr uint8_t M3_LAPS = 5;          // 合計5周
+static constexpr float M3_CLIMB_HEIGHT = 2.0f; // 2.0m上�E (確実に3mポ�Eルを越えるためE
+static constexpr uint32_t M3_LAP_MS = 11000;   // 紁E1 m/s
+static constexpr uint8_t M3_LAPS = 5;          // 合訁E周
 static constexpr uint32_t M3_DURATION_MS = M3_LAP_MS * M3_LAPS;
 
 static const uint32_t USB_BAUD_RATE = 115200;
@@ -524,22 +525,22 @@ void calculateManeuverTarget(uint32_t elapsedMs) {
     deltaRight   = M1_RADIUS - M1_RADIUS * cosf(theta); // Start at origin, circle right
   } 
   else if (maneuverSequence == 2) { 
-    // 2: Figure 8 (自動八の字飛行) - Rule compliant: 1 Right Circle, then 1 Left Circle
+    // 2: Figure 8 (自動�Eの字飛衁E - Rule compliant: 1 Right Circle, then 1 Left Circle
     float progress = (float)elapsedMs / M2_LAP_MS;
     if (progress < 1.0f) {
-      // 1周目：右旋回 (時計回り)
+      // 1周目�E�右旋回 (時計回めE
       float theta = 2.0f * PI * progress;
       deltaForward = M2_RADIUS * sinf(theta);
       deltaRight   = M2_RADIUS - M2_RADIUS * cosf(theta);
     } else {
-      // 2周目：左旋回 (反時計回り)
+      // 2周目�E�左旋回 (反時計回めE
       float theta = 2.0f * PI * (progress - 1.0f); // 0 to 2*PI
       deltaForward = M2_RADIUS * sinf(theta);
       deltaRight   = -M2_RADIUS + M2_RADIUS * cosf(theta); // Start at origin, circle left
     }
   } 
   else if (maneuverSequence == 3) { 
-    // 3: Climbing Circle (自動上昇旋回) - Rule compliant: 5 Laps
+    // 3: Climbing Circle (自動上�E旋回) - Rule compliant: 5 Laps
     float progressTotalLap = (float)elapsedMs / M3_LAP_MS;
     float theta = 2.0f * PI * progressTotalLap;
     deltaForward = M3_RADIUS * sinf(theta);
@@ -703,16 +704,14 @@ void updateCircle() {
     else if (maneuverSequence == 3) maxDuration = M3_DURATION_MS;
     
     if (elapsedMs >= maxDuration) {
-      // 動作完了。最後の位置を維持しながら終了待機状態へ。
-      setState(CircleState::EXIT_HOLD, "MANEUVER_DONE_EXIT_HOLD_3S");
+      // 動作完亁E��最後�E位置を維持しながら終亁E��E��状態へ、E      setState(CircleState::EXIT_HOLD, "MANEUVER_DONE_EXIT_HOLD_3S");
       sendTarget();
     }
     return;
   }
 
   if (circleState == CircleState::EXIT_HOLD) {
-    // 終了位置を維持
-    refreshTarget();
+    // 終亁E��置を維持E    refreshTarget();
     if (stateElapsedMs >= EXIT_HOLD_MS) {
       beginAltHoldReturn("MANEUVER_COMPLETE_ALT_HOLD");
     }
@@ -978,3 +977,4 @@ void loop() {
   updateCircle();
   updateLed();
 }
+
