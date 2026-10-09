@@ -11,7 +11,8 @@
 4. [初めての飛行体験（クイックスタート）](#4-初めての飛行体験クイックスタート)
 5. [安全検証：安全装置と自律離着陸のテスト](#5-安全検証安全装置と自律離着陸のテスト)
 6. [ステップアップ：自分で飛行パラメータをいじってみよう](#6-ステップアップ自分で飛行パラメータをいじってみよう)
-7. [よくあるトラブルと解決法（FAQ）](#7-よくあるトラブルと解決法faq)
+7. [GitHubでの開発ルール：自分のブランチを切ってpushしよう](#7-githubでの開発ルール自分のブランチを切ってpushしよう)
+8. [よくあるトラブルと解決法（FAQ）](#8-よくあるトラブルと解決法faq)
 
 ---
 
@@ -168,7 +169,61 @@ time.sleep(2)
 
 ---
 
-## 7. よくあるトラブルと解決法（FAQ）
+## 7. GitHubでの開発ルール：自分のブランチを切ってpushしよう
+
+チームで開発するときは、全員が直接 `main` ブランチに push すると、他の人のコードと衝突して動かなくなる危険があります。  
+そのため、**「自分の専用作業ブランチ（Branch）を切って作業し、GitHubに上げる」** のが鉄則です！
+
+```mermaid
+gitGraph
+   commit id: "main (安定版)"
+   branch my-feature id: "feature/taro-takeoff"
+   checkout my-feature
+   commit id: "離陸パラメータ変更"
+   commit id: "着陸テスト追加"
+   checkout main
+   merge my-feature id: "Pull Requestで合流"
+```
+
+### 🌿 ブランチ運用の基本ステップ
+
+#### STEP 1: 最新の `main` から自分専用のブランチを作る
+作業を始める前に、最新のプログラムを取り込んでから自分のブランチを作ります。
+```bash
+# 1. mainブランチに移動して最新化
+git checkout main
+git pull origin main
+
+# 2. 自分のブランチを作成して切り替える（例: 名前/やりたいこと）
+git checkout -b feature/your-name-flight-test
+```
+
+#### STEP 2: コードを書いてセーブ（コミット）する
+ファイルを編集したら、自分のブランチにセーブします。
+```bash
+# 変更したファイルを確認
+git status
+
+# 変更を記録（セーブ）
+git add .
+git commit -m "離陸高度を1.5mに変更しホバリング時間を調整"
+```
+
+#### STEP 3: 自分のブランチをGitHubにアップロード（Push）する
+```bash
+# 自分のブランチをGitHubに送信
+git push origin feature/your-name-flight-test
+```
+
+#### STEP 4: Pull Request（合流リクエスト）を出す
+1. GitHubのリポジトリページを開きます。
+2. 画面上部に **「Compare & pull request」** という緑のボタンが出るのでクリックします。
+3. 何を変更したかを簡単に書いて **「Create pull request」** を押します。
+4. 先輩やチームメンバーにレビューしてもらい、問題なければ `main` に安全に合流（Merge）されます！
+
+---
+
+## 8. よくあるトラブルと解決法（FAQ）
 
 #### Q1. `./start_sitl_gazebo.sh` を実行するとポート使用中エラーが出る
 **原因**: 前回のシミュレーションプロセス（arducopter や gz）が裏で残っています。  
