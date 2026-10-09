@@ -1,0 +1,104 @@
+# ==============================================================================
+# NTM Drone Non-GPS Simulation Parameters (ArduCopter SITL + Gazebo Harmonic)
+# Hardware Profile: MicoAir405v2 FC + MATEKSYS 3901-L0X (PMW3901 + VL53L0X)
+# ==============================================================================
+
+# --- 1. GPS Deactivation ---
+GPS1_TYPE           0       # Disable primary GPS driver
+GPS2_TYPE           0       # Disable secondary GPS driver
+GPS_AUTO_SWITCH     0       # Disable automatic GPS switching
+SIM_GPS_DISABLE     1       # Disable SITL simulated GPS engine
+
+# --- 2. EKF3 Estimator & Source Selection ---
+EK3_ENABLE          1       # Enable EKF3 state estimator
+AHRS_EKF_TYPE       3       # Set primary AHRS to EKF3
+EK2_ENABLE          0       # Disable EKF2 to avoid redundancy
+EK3_SRC_OPTIONS     0       # Disable FuseAllVelocities (clean single-source fusion)
+
+# EKF3 Source 1 Configuration (GPS-denied Optical Flow + Barometer)
+EK3_SRC1_POSXY      0       # 0 = None (Do NOT use 3/GPS! Horizontal position dead-reckoned from velocity)
+EK3_SRC1_VELXY      5       # 5 = Optical Flow for horizontal velocity
+EK3_SRC1_POSZ       2       # 2 = Rangefinder / LiDAR (Direct vertical reference in non-GPS arena)
+EK3_SRC1_VELZ       0       # 0 = None (Derived from Z position)
+EK3_SRC1_YAW        1       # 1 = Compass / Magnetometer heading
+EK3_RNG_USE_HGT     70      # Use rangefinder as primary height reference up to 70% of max range
+
+# --- 3. Optical Flow Sensor Configuration (PMW3901 Equivalent) ---
+SIM_FLOW_ENABLE     1       # Enable SITL simulated optical flow engine
+FLOW_TYPE           10      # SITL internal optical flow backend
+FLOW_FXSCALER       0       # Focal length scale X
+FLOW_FYSCALER       0       # Focal length scale Y
+FLOW_ORIENT_YAW     0       # Forward facing sensor orientation
+FLOW_POS_X          0.0     # Sensor offset X (m)
+FLOW_POS_Y          0.0     # Sensor offset Y (m)
+FLOW_POS_Z          -0.05   # Sensor offset Z (m)
+SIM_FLOW_POS_X      0.0     # SITL sensor offset X (m)
+SIM_FLOW_POS_Y      0.0     # SITL sensor offset Y (m)
+SIM_FLOW_POS_Z      -0.05   # SITL sensor offset Z (prevents ground range division singularity)
+SIM_FLOW_RND        0.0     # SITL optical flow noise (rad/s)
+
+# --- 4. Downward Rangefinder / LiDAR Configuration (VL53L0X Equivalent) ---
+RNGFND1_TYPE        100      # Downward rangefinder backend (MAVLink / SITL)
+RNGFND1_ORIENT      25      # Downward facing (ROTATION_PITCH_270 = 25)
+RNGFND1_MAX         3.50    # Maximum distance in meters (3.5 m indoor LiDAR range)
+RNGFND1_MIN         0.01    # Minimum distance in meters (0.01 m to avoid clipping at ground)
+RNGFND1_MAX_CM      350     # Legacy parameter format (350 cm)
+RNGFND1_MIN_CM      1       # Legacy parameter format (1 cm)
+RNGFND1_GNDCLEAR    4       # Ground clearance when resting on landing gear (cm)
+RNGFND_LANDING      1       # Enable downward rangefinder for landing touchdown flare
+
+# --- 5. Arming Checks & Pre-Arm Requirements ---
+ARMING_CHECK        0       # Allow non-GPS arming in SITL simulation
+
+# --- 6. Safety Failsafes & Watchdogs ---
+FS_EKF_ACTION       0       # 0 = Warn only during takeoff transient settling
+FS_EKF_THRESH       1.0     # EKF variance threshold triggering failsafe
+FS_GCS_ENABLE       1       # 1 = Land on GCS telemetry connection loss
+FS_GCS_TIMEOUT      3.0     # GCS telemetry timeout in seconds
+DISARM_DELAY        10      # Auto-disarm 10 seconds if throttle not raised on ground
+WP_NAVALT_MIN       0.5     # Minimum autonomous navigation altitude (m)
+PILOT_TKOFF_ALT     120     # Takeoff altitude default in cm (1.20 m)
+ARMING_MAGTHRESH     0      # Disable mag field threshold check for custom indoor origins
+ARMING_SKIPCHK      -1      # Skip pre-arm bench checks in simulation
+PLND_ENABLED         0      # Disable precision landing beacon in indoor arena
+
+# --- 7. Propulsion & Motor Dynamics (T-Hobby F2203.5 2850KV + 5.1" Props) ---
+MOT_THST_HOVER      0.35    # Measured hover throttle fraction for 277.4g weight
+MOT_HOVER_LEARN     2       # Continuously refine and learn hover throttle
+MOT_SPIN_ARM        0.04    # Armed idle spin throttle
+MOT_SPIN_MIN        0.06    # Minimum flight spin throttle
+MOT_SPIN_MAX        0.95    # Maximum allowable spin throttle
+MOT_THST_EXPO       0.60    # Motor thrust curve exponent
+
+# --- 8. Attitude Controller PID Tuning (277.4g Micro Quadcopter) ---
+ATC_RAT_RLL_P       0.075   # Roll rate P gain (calibrated for 277.4g inertia)
+ATC_RAT_RLL_I       0.120   # Roll rate I gain (steady-state trim compensation for +15mm CG offset)
+ATC_RAT_RLL_D       0.0020  # Roll rate D gain
+ATC_RAT_RLL_IMAX    0.50    # Maximum roll rate integrator anti-windup
+ATC_RAT_PIT_P       0.075   # Pitch rate P gain (calibrated for 277.4g inertia)
+ATC_RAT_PIT_I       0.075   # Pitch rate I gain
+ATC_RAT_PIT_D       0.0020  # Pitch rate D gain
+ATC_RAT_PIT_IMAX    0.50    # Maximum pitch rate integrator anti-windup
+ATC_RAT_YAW_P       0.180   # Yaw rate P gain
+ATC_RAT_YAW_I       0.018   # Yaw rate I gain
+ATC_RAT_YAW_D       0.000   # Yaw rate D gain
+ATC_RAT_YAW_IMAX    0.50    # Maximum yaw rate integrator anti-windup
+ATC_ANG_RLL_P       4.5     # Roll angle P gain
+ATC_ANG_PIT_P       4.5     # Pitch angle P gain
+ATC_ANG_YAW_P       4.5     # Yaw angle P gain
+ATC_ACCEL_R_MAX     110000  # Max roll angular acceleration (deg/s/s)
+ATC_ACCEL_P_MAX     110000  # Max pitch angular acceleration (deg/s/s)
+ATC_ACCEL_Y_MAX     27000   # Max yaw angular acceleration (deg/s/s)
+
+# --- 9. Position & Vertical Controller Tuning ---
+PSC_POSZ_P          1.0     # Vertical position P gain
+PSC_VELZ_P          5.0     # Vertical velocity P gain
+PSC_ACCZ_P          0.25    # Vertical acceleration P gain
+PSC_ACCZ_I          0.50    # Vertical acceleration I gain
+PSC_ACCZ_D          0.0     # Vertical acceleration D gain
+WP_SPD_UP           0.80    # Controlled climb speed in m/s (smooth indoor takeoff)
+WP_ACC_Z            0.60    # Smooth vertical acceleration in m/s/s
+WPNAV_SPEED_UP      80      # Legacy parameter format (80 cm/s)
+WPNAV_ACCEL_Z       60      # Legacy parameter format (60 cm/s/s)
+
+
