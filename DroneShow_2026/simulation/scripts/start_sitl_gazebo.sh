@@ -187,6 +187,16 @@ echo "[STEP 3/3] Launching MAVProxy MAVLink router..."
 MAV_PID=$!
 echo "MAVProxy started with PID: ${MAV_PID}"
 
+# Wait for SITL SERIAL1 TCP port 5762 (used by autonomous flight scripts)
+echo "Waiting for SITL MAVLink port 5762..."
+for i in {1..20}; do
+    if ss -t -l -n 2>/dev/null | grep -q ':5762 '; then
+        echo "SITL MAVLink port 5762 is listening (ready after ${i}s)."
+        break
+    fi
+    sleep 1
+done
+
 # Record PIDs
 echo "GZ_PID=${GZ_PID}" > "${LOG_DIR}/sim.pids"
 echo "SITL_PID=${SITL_PID}" >> "${LOG_DIR}/sim.pids"
@@ -240,8 +250,8 @@ elif [[ -n "${RUN_SCRIPT}" ]]; then
     set -e
     cleanup_and_exit "${SCRIPT_CODE}"
 
-elif [[ ${WAIT_MODE} -eq 1 ]]; then
-    echo "Simulation running in wait mode. Press Ctrl+C or kill process to terminate."
+else
+    echo "Simulation running. Press Ctrl+C to terminate."
     trap "cleanup_and_exit 0" SIGINT SIGTERM
     wait "${SITL_PID}"
 fi

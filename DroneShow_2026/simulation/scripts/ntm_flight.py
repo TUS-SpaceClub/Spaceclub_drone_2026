@@ -198,7 +198,7 @@ class NTMFlightController:
     """Autonomous Flight Controller for custom NTM Quadcopter with EKF3 & Optical Flow."""
 
     def __init__(self, endpoint="tcp:127.0.0.1:5762", target_alt=1.2, pattern="circle",
-                 radius=1.0, duration=20.0, log_dir="/home/ymori/ntm_drone_sim/logs"):
+                 radius=1.0, duration=20.0, log_dir="/home/strik/Spaceclub_drone_2026/DroneShow_2026/simulation/logs"):
         self.endpoint = endpoint
         self.target_alt = target_alt
         self.pattern = pattern
@@ -808,7 +808,7 @@ if __name__ == "__main__":
     parser.add_argument("--pattern", default="hover", choices=["hover", "circle", "square", "forward"], help="Trajectory pattern (default: hover)")
     parser.add_argument("--radius", type=float, default=1.0, help="Trajectory radius in meters for circle pattern (default: 1.0m)")
     parser.add_argument("--duration", type=float, default=20.0, help="Trajectory duration in seconds for circle pattern (default: 20s)")
-    parser.add_argument("--logdir", default="/home/ymori/ntm_drone_sim/logs", help="Log output directory")
+    parser.add_argument("--logdir", default="/home/strik/Spaceclub_drone_2026/DroneShow_2026/simulation/logs", help="Log output directory")
     args = parser.parse_args()
 
     controller = NTMFlightController(
