@@ -5,7 +5,7 @@
 
 // ==============================================================================
 // XIAO_Takeoff_Landing_Test.ino
-// 目的: AltHold垂直離陸 -> 指定目標高度(0.8m)到達で自動Loiterホバリング -> 自動着陸
+// 目的: CH6スイッチONで完全自動垂直離陸 -> 指定目標高度(60cm)でLoiterホバリング -> 自動着陸
 // 東京理科大学 宇宙クラブ ドローンプロジェクト
 // ==============================================================================
 
@@ -30,9 +30,8 @@ static const uint32_t COPTER_MODE_LAND      = 9;
 
 // RC Channel Switch & Thresholds (CH6)
 static const uint8_t MODE_SWITCH_CHANNEL = 6;
-static const uint16_t MODE_SWITCH_TRIGGER_MIN_US = 1750;
-static const uint16_t MODE_SWITCH_RESET_MAX_US = 1700;
-static const uint16_t MODE_SWITCH_STABILIZE_MAX_US = 1300;
+static const uint16_t MODE_SWITCH_TRIGGER_MIN_US = 1750; // CH6 ON (ユーザー実測値 2065)
+static const uint16_t MODE_SWITCH_RESET_MAX_US   = 1400; // CH6 OFF
 
 // WS2812B Status LED (Pin D0)
 static const uint8_t STATUS_LED_PIN = D0;
@@ -40,24 +39,24 @@ static const uint8_t STATUS_LED_BRIGHTNESS = 100;
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // Safety & Target Parameters
-static const uint8_t MIN_FLOW_QUALITY = 25;
-static const uint16_t TARGET_HOVER_ALT_CM = 80;   // 目標ホバリング高度 80cm
-static const uint16_t MIN_TAKEOFF_ALT_CM = 50;    // Loiter移行開始の下限高度 50cm
-static const uint32_t HOVER_DURATION_MS = 15000;  // Loiterホバリング時間 15秒
-static const uint16_t TOUCHDOWN_ALT_CM = 6;       // 接地検知高度 6cm以下でDISARM
-static const uint32_t SENSOR_TIMEOUT_MS = 1000;
-static const uint32_t HEARTBEAT_TIMEOUT_MS = 2500;
-static const uint32_t RC_TIMEOUT_MS = 500;
-static const uint16_t RC_OVERRIDE_THRESHOLD_US = 100; // スティック100us以上の操作で手動奪還
+static const uint16_t TARGET_HOVER_ALT_CM   = 60;    // 目標ホバリング高度 60cm (室内安全マージン)
+static const uint16_t TAKEOFF_THROTTLE_PWM  = 1620;  // 自動上昇用スロットル (AltHold昇降速度 ~0.4m/s)
+static const uint32_t TAKEOFF_TIMEOUT_MS    = 10000; // 離陸タイムアウト 10秒
+static const uint32_t HOVER_DURATION_MS     = 15000; // Loiterホバリング時間 15秒
+static const uint16_t TOUCHDOWN_ALT_CM      = 6;     // 接地検知高度 6cm以下でDISARM
+static const uint32_t SENSOR_TIMEOUT_MS     = 1000;
+static const uint32_t HEARTBEAT_TIMEOUT_MS  = 2500;
+static const uint32_t RC_TIMEOUT_MS         = 500;
+static const uint16_t RC_OVERRIDE_THRESHOLD_US = 120;// スティック操作で即座に手動奪還
 
 // State Machine for Autonomous Mission
 enum class AutoState : uint8_t {
-  STANDBY_GROUND,       // 地上待機 (AltHold)
-  WAIT_TARGET_ALTITUDE, // 手動/半自動で上昇中、目標高度到達待ち
+  STANDBY_GROUND,       // 地上待機 (CH6 OFF / AltHold)
+  TAKEOFF_CLIMB,        // CH6 ON -> マイコン自動上昇中 (AltHold + RC Override 1620)
   LOITER_HOVER,         // 目標高度到達 -> Loiterでピタッと定点ホバリング
-  CONTROLLED_DESCENT,   // ホバリング完了 -> ゆっくり降下
+  CONTROLLED_DESCENT,   // ホバリング完了 -> 自動着陸降下 (LAND)
   TOUCHDOWN_DISARM,     // 接地検知 -> 即座にモーター完全停止
-  ABORT_MANUAL_OVERRIDE // 人間が介入 -> 手動奪還 (AltHoldへ)
+  ABORT_MANUAL_OVERRIDE // スティック介入またはCH6 OFF -> 手動奪還 (AltHoldへ)
 };
 
 AutoState currentState = AutoState::STANDBY_GROUND;
@@ -93,11 +92,14 @@ uint32_t stateStartedMs = 0;
 uint32_t lastBleSendMs = 0;
 uint32_t lastHeartbeatSendMs = 0;
 uint32_t lastTelemetryRequestMs = 0;
+uint32_t lastThrottleSendMs = 0;
 bool telemetryRequested = false;
 
 bool fcFresh() { return lastHeartbeatMs && (millis() - lastHeartbeatMs < HEARTBEAT_TIMEOUT_MS); }
 bool fcArmed() { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
 bool rcFresh() { return lastRcMs && (millis() - lastRcMs < RC_TIMEOUT_MS); }
+bool isSwitchTriggerOn() { return rcFresh() && (rcPwm[MODE_SWITCH_CHANNEL - 1] >= MODE_SWITCH_TRIGGER_MIN_US); }
+bool isSwitchReset()     { return rcFresh() && (rcPwm[MODE_SWITCH_CHANNEL - 1] <= MODE_SWITCH_RESET_MAX_US); }
 
 void writeMavlink(const mavlink_message_t &message)
 {
@@ -160,6 +162,39 @@ void sendDisarm()
   sendCommandLong(MAV_CMD_COMPONENT_ARM_DISARM, 0.0f, 21196.0f); // 0=Disarm, 21196=Force disarm
 }
 
+// RC Override によるスロットル送信 (シミュレーションと同じロジック)
+void sendRcThrottleOverride(uint16_t throttlePwm)
+{
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  mavlink_msg_rc_channels_override_pack(
+    XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &msg,
+    fcSystemId, fcComponentId,
+    65535, 65535, throttlePwm, 65535,
+    65535, 65535, 65535, 65535,
+    65535, 65535, 65535, 65535,
+    65535, 65535, 65535, 65535,
+    65535, 65535
+  );
+  writeMavlink(msg);
+}
+
+void releaseRcOverride()
+{
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  mavlink_msg_rc_channels_override_pack(
+    XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &msg,
+    fcSystemId, fcComponentId,
+    0, 0, 0, 0,
+    0, 0, 0, 0,
+    0, 0, 0, 0,
+    0, 0, 0, 0,
+    0, 0
+  );
+  writeMavlink(msg);
+}
+
 void changeState(AutoState newState, const char* label)
 {
   currentState = newState;
@@ -171,10 +206,10 @@ void updateLed()
 {
   switch (currentState) {
     case AutoState::STANDBY_GROUND:
-      statusLed.setPixelColor(0, statusLed.Color(0, 0, 255)); // 青常時点灯: 地上待機 (AltHold)
+      statusLed.setPixelColor(0, statusLed.Color(0, 0, 255)); // 青常時点灯: 地上待機 (CH6 OFF)
       break;
-    case AutoState::WAIT_TARGET_ALTITUDE:
-      // オレンジ高速点滅 (4Hz): 上昇中 (目標高度判定中)
+    case AutoState::TAKEOFF_CLIMB:
+      // オレンジ高速点滅 (4Hz): 自動上昇中！
       if (((millis() / 125) % 2) == 0) statusLed.setPixelColor(0, statusLed.Color(255, 140, 0));
       else statusLed.setPixelColor(0, 0);
       break;
@@ -208,7 +243,7 @@ void captureRcBaseline()
 bool checkStickIntervention()
 {
   if (!rcFresh()) return false;
-  // CH1(Roll), CH2(Pitch), CH3(Throttle), CH4(Yaw) のいずれかが100us以上動いたら手動介入
+  // CH1(Roll), CH2(Pitch), CH3(Throttle), CH4(Yaw) のいずれかが120us以上操作されたらパイロット介入
   for (uint8_t i = 0; i < 4; i++) {
     uint16_t diff = rcPwm[i] > rcBaseline[i] ? (rcPwm[i] - rcBaseline[i]) : (rcBaseline[i] - rcPwm[i]);
     if (diff >= RC_OVERRIDE_THRESHOLD_US) return true;
@@ -218,10 +253,22 @@ bool checkStickIntervention()
 
 void processMissionStateMachine()
 {
-  // 【最優先安全機能】パイロットがプロポのスティックを動かしたら、即座に自律制御を中断し手動(AltHold)へ戻す
-  if (currentState == AutoState::LOITER_HOVER || currentState == AutoState::CONTROLLED_DESCENT) {
+  // 【最優先安全機能①】CH6スイッチがOFFに戻されたら、即座に自動シーケンスを解除して手動AltHoldへ戻す
+  if (currentState == AutoState::TAKEOFF_CLIMB || currentState == AutoState::LOITER_HOVER || currentState == AutoState::CONTROLLED_DESCENT) {
+    if (isSwitchReset()) {
+      Serial.println("[SAFETY OVERRIDE] CH6 turned OFF! Aborting to AltHold manual control.");
+      releaseRcOverride();
+      setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+      changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
+      return;
+    }
+  }
+
+  // 【最優先安全機能②】操縦者がプロポのスティックを操作したら、即座に手動奪還
+  if (currentState == AutoState::TAKEOFF_CLIMB || currentState == AutoState::LOITER_HOVER || currentState == AutoState::CONTROLLED_DESCENT) {
     if (checkStickIntervention()) {
       Serial.println("[SAFETY OVERRIDE] Pilot moved stick! Aborting to AltHold manual control.");
+      releaseRcOverride();
       setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
       changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
       return;
@@ -230,21 +277,36 @@ void processMissionStateMachine()
 
   switch (currentState) {
     case AutoState::STANDBY_GROUND:
-      // 地上でARMされ、スロットルを上げて上昇を開始(対地15cm以上)したら上昇検知
-      if (fcArmed() && distanceCm >= 15) {
+      // 地上でARMされ、CH6スイッチがONに倒されたら「自動垂直離陸」を開始！
+      if (fcArmed() && isSwitchTriggerOn()) {
+        Serial.println("[MISSION TRIGGER] CH6 ON detected! Starting Autonomous AltHold Takeoff...");
         captureRcBaseline();
-        changeState(AutoState::WAIT_TARGET_ALTITUDE, "WAIT_TARGET_ALTITUDE");
+        setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+        changeState(AutoState::TAKEOFF_CLIMB, "TAKEOFF_CLIMB");
       }
       break;
 
-    case AutoState::WAIT_TARGET_ALTITUDE:
-      // 目標高度 (TARGET_HOVER_ALT_CM = 80cm) に到達したかを判定
+    case AutoState::TAKEOFF_CLIMB:
+      // 10Hz で自動上昇用スロットル (1620us) を送信
+      if (millis() - lastThrottleSendMs >= 100) {
+        lastThrottleSendMs = millis();
+        sendRcThrottleOverride(TAKEOFF_THROTTLE_PWM);
+      }
+
+      // 目標高度 (TARGET_HOVER_ALT_CM = 60cm) 到達判定
       if (distanceCm >= TARGET_HOVER_ALT_CM) {
-        Serial.print("[ALT REACHED] Current LiDAR = "); Serial.print(distanceCm); Serial.println(" cm");
-        // 指定高度に到達したので、自動でオプティカルフロー定点保持 (LOITER) を投入！
+        Serial.print("[ALT REACHED] Reached "); Serial.print(distanceCm); Serial.println(" cm! Engaging LOITER...");
+        releaseRcOverride(); // スロットルオーバーライド解除 (中立1500)
         setFlightMode(COPTER_MODE_LOITER, "LOITER");
         captureRcBaseline();
         changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
+      }
+      // 離陸タイムアウト (10秒以内に到達しない場合の安全保護)
+      else if (millis() - stateStartedMs >= TAKEOFF_TIMEOUT_MS) {
+        Serial.println("[TIMEOUT] Takeoff climb timeout. Aborting to Land.");
+        releaseRcOverride();
+        setFlightMode(COPTER_MODE_LAND, "LAND");
+        changeState(AutoState::CONTROLLED_DESCENT, "CONTROLLED_DESCENT");
       }
       break;
 
@@ -252,7 +314,6 @@ void processMissionStateMachine()
       // 指定時間 (15秒間) 定点ホバリングを維持
       if (millis() - stateStartedMs >= HOVER_DURATION_MS) {
         Serial.println("[HOVER COMPLETE] Transitioning to Landing / Descent...");
-        // 降下のため LAND モードに自動切り替え
         setFlightMode(COPTER_MODE_LAND, "LAND");
         changeState(AutoState::CONTROLLED_DESCENT, "CONTROLLED_DESCENT");
       }
@@ -333,7 +394,7 @@ void handleMavlink(const mavlink_message_t &msg)
       mavlink_msg_rc_channels_decode(&msg, &rc);
       rcPwm[0] = rc.chan1_raw; rcPwm[1] = rc.chan2_raw;
       rcPwm[2] = rc.chan3_raw; rcPwm[3] = rc.chan4_raw;
-      rcPwm[5] = rc.chan6_raw;
+      rcPwm[5] = rc.chan6_raw; // CH6
       lastRcMs = millis();
       break;
     }
@@ -369,7 +430,7 @@ void setup()
     Serial.print("BLE Started: "); Serial.println(BLE_DEVICE_NAME);
   }
 
-  Serial.println("=== XIAO Takeoff -> Loiter Hover -> Landing Mission Ready ===");
+  Serial.println("=== XIAO Method C: Switch-Triggered Autonomous Takeoff Ready ===");
 }
 
 void loop()
@@ -382,22 +443,26 @@ void loop()
     cmd.trim(); cmd.toUpperCase();
     Serial.print("[BLE CMD] "); Serial.println(cmd);
     if (cmd == "ABORT" || cmd == "ALT" || cmd == "ALTHOLD") {
+      releaseRcOverride();
       setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
       changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
     } else if (cmd == "LOITER" || cmd == "FLOWHOLD") {
+      releaseRcOverride();
       setFlightMode(COPTER_MODE_LOITER, "LOITER");
       captureRcBaseline();
       changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
     } else if (cmd == "LAND") {
+      releaseRcOverride();
       setFlightMode(COPTER_MODE_LAND, "LAND");
       changeState(AutoState::CONTROLLED_DESCENT, "CONTROLLED_DESCENT");
-    } else if (cmd == "START" || cmd == "CIRCLE") {
-      // PCから強制的にミッションシーケンスを開始する場合
+    } else if (cmd == "START" || cmd == "TAKEOFF") {
       if (fcArmed()) {
         captureRcBaseline();
-        changeState(AutoState::WAIT_TARGET_ALTITUDE, "WAIT_TARGET_ALTITUDE");
+        setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+        changeState(AutoState::TAKEOFF_CLIMB, "TAKEOFF_CLIMB");
       }
     } else if (cmd == "DISARM") {
+      releaseRcOverride();
       sendDisarm();
     }
   }
@@ -422,12 +487,12 @@ void loop()
     if (Serial) {
       Serial.print("[STATUS] State="); Serial.print((uint8_t)currentState);
       Serial.print(" Armed="); Serial.print(fcArmed() ? 1 : 0);
-      Serial.print(" Mode="); Serial.print(fcCustomMode);
+      Serial.print(" CH6="); Serial.print(rcPwm[5]);
       Serial.print(" Dist="); Serial.print(distanceCm);
       Serial.print("cm FlowQ="); Serial.print(flowQuality);
-      Serial.print(" BLE_Conn=");
+      Serial.print(" BLE=");
       BLEDevice central = BLE.central();
-      Serial.println(central && central.connected() ? "YES" : "NO");
+      Serial.println(central && central.connected() ? "ON" : "OFF");
     }
   }
 
