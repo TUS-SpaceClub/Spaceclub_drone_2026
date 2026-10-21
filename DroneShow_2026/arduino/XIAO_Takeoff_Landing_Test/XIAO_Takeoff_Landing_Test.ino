@@ -17,7 +17,7 @@ BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteW
 // Hardware UART Pins: D6 (TX) -> FC RX, D7 (RX) -> FC TX, GND -> GND
 static const uint32_t USB_BAUD_RATE = 115200;
 static const uint32_t FC_BAUD_RATE = 115200;
-static const uint8_t XIAO_SYSTEM_ID = 201;
+static const uint8_t XIAO_SYSTEM_ID = 255; // FCパラメータ MAV_GCS_SYSID (255) と一致させてRC Overrideを認可
 static const uint8_t XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
 static const char* BLE_DEVICE_NAME = "Drone_XIAO_1"; // PC GUIと完全一致
 
@@ -40,7 +40,7 @@ Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // Safety & Target Parameters
 static const uint16_t TARGET_HOVER_ALT_CM   = 60;    // 目標ホバリング高度 60cm (室内安全マージン)
-static const uint16_t TAKEOFF_THROTTLE_PWM  = 1620;  // 自動上昇用スロットル (AltHold昇降速度 ~0.4m/s)
+static const uint16_t TAKEOFF_THROTTLE_PWM  = 1650;  // 自動上昇用スロットル (AltHold昇降速度 ~0.5m/s、確実に離陸不感帯を超える)
 static const uint32_t TAKEOFF_TIMEOUT_MS    = 10000; // 離陸タイムアウト 10秒
 static const uint32_t HOVER_DURATION_MS     = 15000; // Loiterホバリング時間 15秒
 static const uint16_t TOUCHDOWN_ALT_CM      = 6;     // 接地検知高度 6cm以下でDISARM
@@ -243,8 +243,10 @@ void captureRcBaseline()
 bool checkStickIntervention()
 {
   if (!rcFresh()) return false;
-  // CH1(Roll), CH2(Pitch), CH3(Throttle), CH4(Yaw) のいずれかが120us以上操作されたらパイロット介入
+  // 自動上昇中はスロットル以外の水平操作 (Roll, Pitch, Yaw) で介入判定
+  // ホバリング中・着陸中はスロットルも含めて全軸で介入判定
   for (uint8_t i = 0; i < 4; i++) {
+    if (currentState == AutoState::TAKEOFF_CLIMB && i == 2) continue; // 上昇中はスロットル軸の微動を無視
     uint16_t diff = rcPwm[i] > rcBaseline[i] ? (rcPwm[i] - rcBaseline[i]) : (rcBaseline[i] - rcPwm[i]);
     if (diff >= RC_OVERRIDE_THRESHOLD_US) return true;
   }
