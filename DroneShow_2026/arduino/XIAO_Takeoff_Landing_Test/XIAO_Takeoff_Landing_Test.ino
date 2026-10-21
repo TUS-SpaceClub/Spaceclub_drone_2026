@@ -47,7 +47,7 @@ static const uint16_t TOUCHDOWN_ALT_CM      = 6;     // 接地検知高度 6cm�
 static const uint32_t SENSOR_TIMEOUT_MS     = 1000;
 static const uint32_t HEARTBEAT_TIMEOUT_MS  = 2500;
 static const uint32_t RC_TIMEOUT_MS         = 500;
-static const uint16_t RC_OVERRIDE_THRESHOLD_US = 120;// スティック操作で即座に手動奪還
+static const uint16_t RC_OVERRIDE_THRESHOLD_US = 250;// スティック意図的操作(250us以上)で即座に手動奪還 (微小ノイズ除外)
 
 // State Machine for Autonomous Mission
 enum class AutoState : uint8_t {
@@ -267,7 +267,10 @@ void processMissionStateMachine()
   }
 
   // 【最優先安全機能②】操縦者がプロポのスティックを操作したら、即座に手動奪還
-  if (currentState == AutoState::TAKEOFF_CLIMB || currentState == AutoState::LOITER_HOVER || currentState == AutoState::CONTROLLED_DESCENT) {
+  // (※Loiter移行直後の800msは、モード切り替え瞬間のRCノイズによる誤作動を防止するセトリングガード)
+  if (currentState == AutoState::TAKEOFF_CLIMB ||
+      (currentState == AutoState::LOITER_HOVER && (millis() - stateStartedMs >= 800)) ||
+      currentState == AutoState::CONTROLLED_DESCENT) {
     if (checkStickIntervention()) {
       Serial.println("[SAFETY OVERRIDE] Pilot moved stick! Aborting to AltHold manual control.");
       releaseRcOverride();
