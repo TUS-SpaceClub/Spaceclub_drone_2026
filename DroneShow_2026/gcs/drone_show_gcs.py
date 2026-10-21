@@ -951,8 +951,24 @@ class DroneShowGCS(ctk.CTk):
                 self.last_fps_time = now
 
             parts = line.split(',')
-            if len(parts) >= 8:
-                # Format: timeMs, rollRad, pitchRad, yawRad, localX, localY, alt, state, armed, mode, failsafe, flowQual, rejectReason
+            # Format A (12 fields - direct telemetry): armed, mode, posX, posY, alt, yawDeg, rollDeg, pitchDeg, flowQual, failsafe, pattern, override
+            # Example: "0,STB,0.00,-0.00,0.03,-0.0,0.5,-0.3,38,0,Seq,0"
+            if len(parts) == 12:
+                self.is_armed = int(parts[0])
+                self.flight_mode = parts[1]
+                self.raw_pos_x = float(parts[2])
+                self.raw_pos_y = float(parts[3])
+                self.raw_altitude = float(parts[4])
+                self.raw_yaw = math.radians(float(parts[5]))
+                self.roll = math.radians(float(parts[6]))
+                self.pitch = math.radians(float(parts[7]))
+                self.flow_qual = int(parts[8])
+                self.failsafe = int(parts[9])
+                self.pilot_override = (int(parts[11]) != 0)
+                self.drone_state = 1
+
+            # Format B (13 fields - legacy format): timeMs, rollRad, pitchRad, yawRad, localX, localY, alt, state, armed, mode, failsafe, flowQual, rejectReason
+            elif len(parts) >= 8:
                 self.roll = float(parts[1])
                 self.pitch = float(parts[2])
                 self.raw_yaw = float(parts[3])
@@ -968,28 +984,30 @@ class DroneShowGCS(ctk.CTk):
                     self.flow_qual = int(parts[11])
                     self.reject_reason = parts[12]
                     self.pilot_override = ("STICK" in self.reject_reason or "OVERRIDE" in self.reject_reason)
+            else:
+                return
 
-                # Relative offsets
-                self.pos_x = self.raw_pos_x - self.pos_x_offset
-                self.pos_y = self.raw_pos_y - self.pos_y_offset
-                self.yaw = self.raw_yaw - self.yaw_offset
-                self.altitude = self.raw_altitude - self.alt_offset
+            # Relative offsets
+            self.pos_x = self.raw_pos_x - self.pos_x_offset
+            self.pos_y = self.raw_pos_y - self.pos_y_offset
+            self.yaw = self.raw_yaw - self.yaw_offset
+            self.altitude = self.raw_altitude - self.alt_offset
 
-                # Update trajectory trail
-                self.trajectory_history.append((self.pos_x, self.pos_y))
-                if len(self.trajectory_history) > self.max_trail_points:
-                    self.trajectory_history.pop(0)
+            # Update trajectory trail
+            self.trajectory_history.append((self.pos_x, self.pos_y))
+            if len(self.trajectory_history) > self.max_trail_points:
+                self.trajectory_history.pop(0)
 
-                # Write to CSV log
-                if self.csv_writer:
-                    self.csv_writer.writerow([
-                        round(now, 3), self.is_armed, self.flight_mode,
-                        round(self.pos_x, 3), round(self.pos_y, 3), round(self.altitude, 3),
-                        round(math.degrees(self.yaw), 1), round(math.degrees(self.roll), 1),
-                        round(math.degrees(self.pitch), 1), self.flow_qual, self.failsafe,
-                        self.current_pattern_name, int(self.pilot_override)
-                    ])
-                    self.csv_file.flush()
+            # Write to CSV log
+            if self.csv_writer:
+                self.csv_writer.writerow([
+                    round(now, 3), self.is_armed, self.flight_mode,
+                    round(self.pos_x, 3), round(self.pos_y, 3), round(self.altitude, 3),
+                    round(math.degrees(self.yaw), 1), round(math.degrees(self.roll), 1),
+                    round(math.degrees(self.pitch), 1), self.flow_qual, self.failsafe,
+                    self.current_pattern_name, int(self.pilot_override)
+                ])
+                self.csv_file.flush()
 
         except Exception as e:
             pass
