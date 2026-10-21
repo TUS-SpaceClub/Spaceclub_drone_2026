@@ -547,31 +547,27 @@ void loop()
 
   if (millis() - lastBleSendMs >= 100) {
     lastBleSendMs = millis();
-    if (BLE.connected()) {
-      char modeStr[4] = "UNK";
-      if (fcCustomMode == COPTER_MODE_STABILIZE) strcpy(modeStr, "STB");
-      else if (fcCustomMode == COPTER_MODE_ALT_HOLD) strcpy(modeStr, "ALT");
-      else if (fcCustomMode == COPTER_MODE_LOITER) strcpy(modeStr, "LOI");
-      else if (fcCustomMode == COPTER_MODE_LAND) strcpy(modeStr, "LND");
+    BLEDevice central = BLE.central();
+    if (central && central.connected()) {
+      String modeStr = "UNKNOWN";
+      if (fcCustomMode == COPTER_MODE_STABILIZE) modeStr = "STB";
+      else if (fcCustomMode == COPTER_MODE_ALT_HOLD) modeStr = "ALT";
+      else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
+      else if (fcCustomMode == COPTER_MODE_LAND) modeStr = "LND";
 
-      char telemetryBuffer[128];
-      snprintf(telemetryBuffer, sizeof(telemetryBuffer),
-               "%d,%s,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%u,%d,%s,%d\n",
-               fcArmed() ? 1 : 0,
-               modeStr,
-               localX,
-               localY,
-               distanceCm / 100.0f,
-               actualYawRad * 57.2958f,
-               rollRad * 57.2958f,
-               pitchRad * 57.2958f,
-               flowQuality,
-               fcFailsafe ? 1 : 0,
-               (currentState == AutoState::MOVE_FORWARD) ? "Fwd" :
-               (currentState == AutoState::MOVE_BACKWARD) ? "Bwd" :
-               (currentState == AutoState::HOVER_INITIAL || currentState == AutoState::HOVER_MID || currentState == AutoState::HOVER_FINAL) ? "Hov" : "Seq",
-               (currentState == AutoState::TAKEOFF_CLIMB || currentState == AutoState::MOVE_FORWARD || currentState == AutoState::MOVE_BACKWARD) ? 1 : 0);
-      txChar.writeValue(telemetryBuffer);
+      String out = String(millis()) + "," +
+                   String(rollRad, 2) + "," +
+                   String(pitchRad, 2) + "," +
+                   String(actualYawRad, 2) + "," +
+                   String(localX, 2) + "," +
+                   String(localY, 2) + "," +
+                   String(distanceCm / 100.0f, 2) + "," +
+                   String((uint8_t)currentState) + "," +
+                   String(fcArmed() ? 1 : 0) + "," +
+                   modeStr + "," +
+                   String(fcFailsafe ? 1 : 0) + "," +
+                   String(flowQuality) + ",NONE";
+      txChar.writeValue(out);
     }
   }
 }
