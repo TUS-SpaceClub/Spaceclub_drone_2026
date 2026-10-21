@@ -1,0 +1,13 @@
+__pycache__/
+.venv/
+flight_logs/
+test-output/
+build/
+tests/telemetry_packets.txt
+*.exe
+*.bin
+*.BIN
+*.tlog
+*.raw
+eeprom.bin
+*.log
