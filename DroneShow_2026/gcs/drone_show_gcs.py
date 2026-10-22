@@ -855,6 +855,18 @@ class DroneShowGCS(ctk.CTk):
         if len(self.trajectory_history) > self.max_trail_points:
             self.trajectory_history.pop(0)
 
+        # Write simulated telemetry to CSV log
+        if self.csv_writer:
+            now = time.time()
+            self.csv_writer.writerow([
+                round(now, 3), self.is_armed, self.flight_mode,
+                round(self.pos_x, 3), round(self.pos_y, 3), round(self.altitude, 3),
+                round(math.degrees(self.yaw), 1), round(math.degrees(self.roll), 1),
+                round(math.degrees(self.pitch), 1), self.flow_qual, self.failsafe,
+                f"DEMO:{self.current_pattern_name}", int(self.pilot_override)
+            ])
+            self.csv_file.flush()
+
     # =====================================================
     # BLE Async Communication
     # =====================================================

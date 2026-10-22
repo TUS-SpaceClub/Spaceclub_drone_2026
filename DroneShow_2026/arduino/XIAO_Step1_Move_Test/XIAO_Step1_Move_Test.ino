@@ -46,11 +46,11 @@ static const uint32_t TAKEOFF_TIMEOUT_MS    = 10000; // 離陸タイムアウト
 
 // 横移動（前後移動）のパラメータ
 static const uint32_t INITIAL_HOVER_MS      = 5000;  // 離陸直後の安定化ホバリング時間 (5秒)
-static const uint32_t MOVE_FORWARD_MS       = 2000;  // 前進時間 (2.0秒)
-static const uint16_t PITCH_FORWARD_PWM     = 1440;  // 前進ピッチPWM (中立1500から-60us、約30〜50cm移動)
+static const uint32_t MOVE_FORWARD_MS       = 1500;  // 前進時間 (1.5秒に短縮し約50cmに抑制)
+static const uint16_t PITCH_FORWARD_PWM     = 1460;  // 前進ピッチPWM (中立1500から-40usの穏やかな前傾)
 static const uint32_t MID_HOVER_MS          = 3000;  // 折り返し地点での定点ホバリング時間 (3秒)
-static const uint32_t MOVE_BACKWARD_MS      = 2000;  // 後進時間 (2.0秒)
-static const uint16_t PITCH_BACKWARD_PWM    = 1560;  // 後進ピッチPWM (中立1500から+60us、元の位置へ復帰)
+static const uint32_t MOVE_BACKWARD_MS      = 1500;  // 後進時間 (1.5秒)
+static const uint16_t PITCH_BACKWARD_PWM    = 1540;  // 後進ピッチPWM (中立1500から+40usの穏やかな後傾)
 static const uint32_t FINAL_HOVER_MS        = 3000;  // 着陸直前の位置整定ホバリング時間 (3秒)
 
 static const uint16_t TOUCHDOWN_ALT_CM      = 6;     // 接地検知高度 6cm以下でDISARM
