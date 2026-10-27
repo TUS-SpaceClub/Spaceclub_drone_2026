@@ -1,1126 +1,887 @@
+/**
+ * @file XIAO_MAVLink_Bluetooth.ino
+ * @brief Autonomous Companion Controller & Safety Supervisor for NTM Drone
+ * 
+ * Hardware:
+ *  - Seeed Studio XIAO nRF52840 Sense
+ *  - Serial1 (D6/TX, D7/RX) connected to Flight Controller TELEM port (115200 baud)
+ *  - Onboard NeoPixel (D0) for mission status LED feedback
+ *  - BLE Nordic UART Service (NUS) for Real-time Telemetry & Trajectory Commands
+ * 
+ * Supported Mission Flow & Flight Modes:
+ *  1. STANDBY: Ground check in ALT_HOLD (FlowQuality >= 35, LiDAR > 0, Level <= 15 deg).
+ *  2. ARMING: Triggered via BLE ("START"), RC transmitter switch, or Serial ('t').
+ *  3. CLIMBING: Switch to GUIDED, climb smoothly to target altitude (0.75 m).
+ *  4. LOITER_HOVER: Switch to LOITER (optical flow + LiDAR position hold).
+ *  5. GUIDED_TRAJECTORY: Follow real-time NED setpoints streamed from GCS (Circle, Ellipse, Line).
+ *  6. DESCENT: Switch to LAND mode, descend vertically at 0.3 m/s.
+ *  7. TOUCHDOWN: Detect LiDAR <= 6.5 cm, execute instant DISARM (zero bounce/flip).
+ *  8. COMPLETE: Mission finished safely on the ground.
+ *
+ * Safety Interventions:
+ *  - Pilot RC stick movement (>= 100 us): Instantly aborts to manual ALT_HOLD.
+ *  - BLE command "ABORT" or "LAND": Instantly aborts or commands immediate landing.
+ *  - Sensor timeout (> 1.5 s) or tilt > 25 deg: Automatic failsafe landing.
+ *  - Trajectory stream timeout (> 1.5 s): Automatic fallback to LOITER hover.
+ */
+
 #include <Arduino.h>
 #include <ArduinoBLE.h>
 #include <Adafruit_NeoPixel.h>
 #include "src/common/mavlink.h"
+#include "LandingSafetyLogic.h"
 
-// BLE Service and Characteristics (Nordic UART UUIDs)
-BLEService uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
-BLEStringCharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 128);
-BLEStringCharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWriteWithoutResponse | BLEWrite, 20);
+// =============================================================================
+// Constants & Mission Configuration
+// =============================================================================
+static const uint32_t USB_BAUD_RATE           = 115200;
+static const uint32_t FC_BAUD_RATE            = 115200;
 
-// Competition-practice horizontal circle controller for XIAO nRF52840.
-// This is deliberately separate from xiao_rc_trigger_autopilot.
-// D6 (TX) -> FC RX, D7 (RX) -> FC TX, GND -> GND.
-// Power wiring must follow the verified airframe power design.
+static const uint8_t  XIAO_SYS_ID             = 1;
+static const uint8_t  XIAO_COMP_ID            = MAV_COMP_ID_ONBOARD_COMPUTER;
 
-// Keep this at 0 until every propeller-off test in README.md has passed.
-#ifndef ENABLE_CIRCLE_FLIGHT
-#define ENABLE_CIRCLE_FLIGHT 1
-#endif
+// ArduPilot Copter Flight Modes
+static const uint32_t COPTER_MODE_STABILIZE   = 0;
+static const uint32_t COPTER_MODE_ALT_HOLD    = 2;
+static const uint32_t COPTER_MODE_GUIDED      = 4;
+static const uint32_t COPTER_MODE_LOITER      = 5;
+static const uint32_t COPTER_MODE_LAND        = 9;
+static const uint32_t COPTER_MODE_FLOWHOLD    = 22;
 
-static constexpr uint8_t CIRCLE_LAPS = 2;            // regulation scores up to 2
-static constexpr float CIRCLE_RADIUS_M = 1.70f;      // regulation margin above about 1.5 m
-static constexpr bool CIRCLE_TO_PILOT_RIGHT = true;
+// Flight Mission Parameters
+static const float    TARGET_ALTITUDE_M       = 0.75f;  // Target hover altitude (m)
+static const float    CLIMB_SPEED_M_S         = 0.30f;  // Guided ascent speed (m/s)
+static const uint32_t DEFAULT_HOVER_TIMEOUT_MS= 60000;  // Default hover ceiling if no GCS command (60s)
+static const uint32_t TAKEOFF_TIMEOUT_MS      = 12000;  // Max climb duration before abort
 
-static_assert(CIRCLE_LAPS >= 1 && CIRCLE_LAPS <= 2,
-              "CIRCLE_LAPS must be 1 or 2");
-static_assert(CIRCLE_RADIUS_M >= 1.50f,
-              "Regulation practice radius must be at least 1.5 m");
+// Safety Limits
+static const uint8_t  MIN_FLOW_QUALITY        = 35;     // Min optical flow quality for takeoff
+static const float    MAX_FLIGHT_TILT_DEG     = 25.0f;  // Max tilt allowed in flight before abort
+static const uint32_t HEARTBEAT_TIMEOUT_MS    = HEARTBEAT_FRESHNESS_LIMIT_MS;   // FC connection timeout (2500ms)
+static const uint32_t SENSOR_TIMEOUT_MS       = 1500;   // Flow & LiDAR data timeout
+static const uint32_t RC_TIMEOUT_MS           = 500;    // Transmitter signal timeout
+static const uint16_t RC_OVERRIDE_DELTA_US    = 100;    // Stick movement threshold for manual takeover
+static const uint32_t TRAJECTORY_TIMEOUT_MS   = 1500;   // Timeout for streaming NED setpoints before falling back to LOITER
 
-static const uint32_t USB_BAUD_RATE = 115200;
-static const uint32_t FC_BAUD_RATE = 115200;
-static const uint8_t XIAO_SYSTEM_ID = 201;
-static const uint8_t XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
+// Transmitter Switch Channel (CH6)
+static const uint8_t  MODE_SWITCH_CHANNEL     = 6;
+static const uint16_t SWITCH_TRIGGER_MIN_US   = 1750;
+static const uint16_t SWITCH_RESET_MAX_US     = 1700;
 
-static const uint32_t COPTER_MODE_STABILIZE = 0;
-static const uint32_t COPTER_MODE_ALT_HOLD = 2;
-static const uint32_t COPTER_MODE_LOITER = 5;
-static const uint32_t COPTER_MODE_FLOWHOLD = 22;
-static const uint32_t COPTER_MODE_GUIDED = 4;
-
-// Configure the three-position switch as Stabilize / AltHold / AltHold.
-// The lower PWM range is a trigger read by XIAO, not a Loiter selection.
-static const uint8_t MODE_SWITCH_CHANNEL = 6;
-static const uint16_t MODE_SWITCH_TRIGGER_MIN_US = 1750;
-static const uint16_t MODE_SWITCH_RESET_MAX_US = 1700;
-static const uint16_t MODE_SWITCH_STABILIZE_MAX_US = 1300;
-static const uint32_t MODE_SWITCH_RESET_CONFIRM_MS = 500;
-static const uint32_t MODE_SWITCH_TRIGGER_CONFIRM_MS = 1000;
-
-static const uint8_t STATUS_LED_PIN = D0;
-static const uint8_t STATUS_LED_BRIGHTNESS = 100;
-static const uint32_t LED_HALF_PERIOD_MS = 250;   // green: 2 Hz
-static const uint32_t LED_REFRESH_INTERVAL_MS = 500;
+// Status LED (Onboard NeoPixel on D0)
+static const uint8_t  STATUS_LED_PIN          = D0;
+static const uint8_t  STATUS_LED_BRIGHTNESS   = 80;
 Adafruit_NeoPixel statusLed(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
-static const uint8_t MIN_FLOW_QUALITY = 35;
-static const uint16_t START_MIN_ALTITUDE_CM = 50;
-static const uint16_t START_MAX_ALTITUDE_CM = 200;
-static const uint16_t FLIGHT_MIN_ALTITUDE_CM = 35;
-static const uint16_t FLIGHT_MAX_ALTITUDE_CM = 250;
-static const float START_MAX_HORIZONTAL_SPEED_M_S = 0.50f;
-static const float START_MAX_VERTICAL_SPEED_M_S = 0.30f;
-static const float FLIGHT_MAX_HORIZONTAL_SPEED_M_S = 1.50f;
-static const float FLIGHT_MAX_VERTICAL_SPEED_M_S = 0.80f;
-static const float START_MAX_TILT_DEG = 15.0f;
-static const float FLIGHT_MAX_TILT_DEG = 25.0f;
-
-static const uint32_t ENTRY_HOLD_MS = 3000;
-static const uint32_t EXIT_HOLD_MS = 3000;
-static const uint32_t BENCH_GREEN_MS = 8000;
-static const uint32_t TARGET_INTERVAL_MS = 100;
-static const uint32_t GUIDED_MODE_TIMEOUT_MS = 5000;
-static const uint32_t HEARTBEAT_TIMEOUT_MS = 2500;
-static const uint32_t SENSOR_TIMEOUT_MS = 1000;
-static const uint32_t RC_TIMEOUT_MS = 500;
-static const uint32_t BAD_SENSOR_GRACE_MS = 1500;
-static const uint32_t MOTION_LIMIT_GRACE_MS = 1500;
-static const uint16_t RC_OVERRIDE_THRESHOLD_US = 100;
-static const uint32_t RC_OVERRIDE_CONFIRM_MS = 100;
-static const uint32_t ALT_HOLD_RETRY_MS = 1200;
-static const uint8_t ALT_HOLD_MAX_ATTEMPTS = 3;
-
-static const float MAX_TRACKING_ERROR_M = 1.50f;
-static const float MAX_HEIGHT_ERROR_M = 0.80f;
-static const float MAX_RADIAL_ERROR_M = 1.20f;
-static const float FINAL_POSITION_TOLERANCE_M = 0.60f;
-static const float FINAL_HEIGHT_TOLERANCE_M = 0.30f;
-static const float FINAL_ORBIT_MIN_RAD_PER_LAP = 5.20f;
-static const float FINAL_ORBIT_MAX_RAD_PER_LAP = 7.50f;
-static const float TWO_PI_F = 6.28318530718f;
-
-mavlink_message_t mavMessage;
-mavlink_status_t mavStatus;
-
-uint8_t fcSystemId = 0;
-uint8_t fcComponentId = 0;
-uint8_t fcBaseMode = 0;
-uint32_t fcCustomMode = COPTER_MODE_STABILIZE;
-uint32_t heartbeatSequence = 0;
-uint32_t modeRequestSequence = 0;
-bool fcFailsafe = false;
-
-float localX = 0.0f;
-float localY = 0.0f;
-float localZ = 0.0f;
-float velocityX = 0.0f;
-float velocityY = 0.0f;
-float velocityZ = 0.0f;
-float rollRad = 0.0f;
-float pitchRad = 0.0f;
-float actualYawRad = 0.0f;
-uint8_t flowQuality = 0;
-uint16_t distanceCm = 0;
-uint16_t rangeMinCm = 0;
-uint16_t rangeMaxCm = 0;
-bool positionFinite = false;
-float battery_voltage_v = 0.0f; // ADDED FOR BLE GUI
-float baroAlt = 0.0f;           // ADDED FOR BARO ALT
-String rejectReason = "NONE";
-uint32_t lastBleSendMs = 0;     // ADDED FOR BLE GUI
-
-uint16_t rcPwm[18] = {0};
-uint16_t rcBaseline[4] = {1500, 1500, 1500, 1500};
-
-uint32_t lastHeartbeatMs = 0;
-uint32_t lastPositionMs = 0;
-uint32_t lastFlowMs = 0;
-uint32_t lastRangeMs = 0;
-uint32_t lastRcMs = 0;
-uint32_t lastAttitudeMs = 0;
-uint32_t lastPositionBootMs = 0;
-uint32_t lastAttitudeBootMs = 0;
-uint32_t lastTelemetryRequestMs = 0;
-uint32_t triggerResetSinceMs = 0;
-uint32_t triggerHighSinceMs = 0;
-uint32_t rcOverrideCandidateMs = 0;
-uint32_t sensorUnsafeSinceMs = 0;
-uint32_t motionUnsafeSinceMs = 0;
-uint32_t stateStartedMs = 0;
-uint32_t circleStartedMs = 0;
-uint32_t lastTargetMs = 0;
-uint32_t altHoldRequestMs = 0;
-
-float startX = 0.0f;
-float startY = 0.0f;
-float startZ = 0.0f;
-float initialYawRad = 0.0f;
-float centerX = 0.0f;
-float centerY = 0.0f;
-float forwardN = 1.0f;
-float forwardE = 0.0f;
-float rightN = 0.0f;
-float rightE = 1.0f;
-float targetX = 0.0f;
-float targetY = 0.0f;
-float targetZ = 0.0f;
-float targetVx = 0.0f;
-float targetVy = 0.0f;
-
-bool orbitObservationStarted = false;
-float lastOrbitRawAngle = 0.0f;
-float actualOrbitAngle = 0.0f;
-float maxTrackingError = 0.0f;
-float maxHeightError = 0.0f;
-float maxRadialError = 0.0f;
-
-bool telemetryRequested = false;
-bool triggerArmed = false;
-bool autonomousControlActive = false;
-bool forceRedLed = false;
-bool benchRun = false;
-uint8_t altHoldAttempts = 0;
-uint8_t renderedLedState = 255;
-uint8_t renderedLedMode = 255;
-uint32_t lastLedWriteMs = 0;
-
-enum class CircleState : uint8_t {
-  IDLE,
-  WAIT_GUIDED,
-  BENCH_ACTIVE,
-  ENTRY_HOLD,
-  CIRCLE,
-  EXIT_HOLD,
-  WAIT_ALT_HOLD,
-  COMPLETE,
-  ABORTED,
-  RETURN_FAILED
+// =============================================================================
+// State Machine Enumeration
+// =============================================================================
+enum class FlightPhase : uint8_t {
+  STANDBY           = 0,  // On ground, monitoring pre-arm sensors in ALT_HOLD
+  ARMING            = 1,  // Arm command sent, confirming motor spin
+  CLIMBING          = 2,  // In GUIDED mode, ascending smoothly to 0.75m
+  LOITER_HOVER      = 3,  // In LOITER mode, holding position via Optical Flow + LiDAR
+  GUIDED_TRAJECTORY = 4,  // In GUIDED mode, tracking streaming setpoints from GCS
+  DESCENT           = 5,  // In LAND mode, descending smoothly toward ground
+  TOUCHDOWN         = 6,  // Ground contact detected (LiDAR <= 6.5cm), executing forced DISARM
+  COMPLETE          = 7,  // Safe on ground, disarmed, mission finished
+  MANUAL_OVERRIDE   = 8   // Pilot moved stick / ABORT received -> manual ALT_HOLD recovery
 };
 
-CircleState circleState = CircleState::IDLE;
+FlightPhase currentPhase = FlightPhase::STANDBY;
 
-bool fresh(uint32_t timestamp, uint32_t timeoutMs)
-{
-  return timestamp != 0 && (uint32_t)(millis() - timestamp) < timeoutMs;
+// =============================================================================
+// Telemetry & State Variables
+// =============================================================================
+mavlink_message_t mavMessage;
+mavlink_status_t  mavStatus;
+
+uint8_t  fcSystemId     = 0;
+uint8_t  fcComponentId  = 0;
+uint8_t  fcBaseMode     = 0;
+uint32_t fcCustomMode   = COPTER_MODE_STABILIZE;
+bool     fcFailsafe     = false;
+
+float    localX         = 0.0f;
+float    localY         = 0.0f;
+float    localZ         = 0.0f;
+float    velocityX      = 0.0f;
+float    velocityY      = 0.0f;
+float    velocityZ      = 0.0f;
+float    rollRad        = 0.0f;
+float    pitchRad       = 0.0f;
+float    yawRad         = 0.0f;
+uint8_t  flowQuality    = 0;
+uint16_t distanceCm     = 0;
+float    batteryVoltage = 0.0f;
+String   rejectReason   = "NONE";
+LandingSafetyState landingSafetyState;
+
+// Timers & Sequence tracking
+uint32_t lastHeartbeatMs        = 0;
+uint32_t lastPositionMs         = 0;
+uint32_t posTimeBootMs          = 0;
+uint32_t lastFlowMs             = 0;
+uint32_t lastRangeMs            = 0;
+uint32_t rangeTimeBootMs        = 0;
+uint32_t lastRcMs               = 0;
+uint32_t lastAttitudeMs         = 0;
+uint32_t lastBleSendMs          = 0;
+uint32_t lastTargetSendMs       = 0;
+uint32_t phaseStartedMs         = 0;
+uint32_t rcOverrideCandidateMs  = 0;
+uint32_t sensorUnsafeSinceMs    = 0;
+uint32_t lastTgtReceivedMs      = 0;
+
+// Trajectory setpoint streamed from GCS (NED frame: X=North/Forward, Y=East/Right, Z=Down)
+float    tgtPosX_ned            = 0.0f;
+float    tgtPosY_ned            = 0.0f;
+float    tgtPosZ_ned            = -0.75f;
+float    tgtVx_ned              = 0.0f;
+float    tgtVy_ned              = 0.0f;
+float    tgtVz_ned              = 0.0f;
+float    tgtYaw_rad             = 0.0f;
+
+// Origin offset captured at takeoff
+float    takeoffOriginX         = 0.0f;
+float    takeoffOriginY         = 0.0f;
+
+// RC Transmitter Baseline for Stick Intervention
+uint16_t rcPwm[18]       = {0};
+uint16_t rcBaseline[4]   = {1500, 1500, 1500, 1500};
+bool     switchArmed     = false;
+
+// =============================================================================
+// Helper Functions: Checks & Validations
+// =============================================================================
+bool fresh(uint32_t timestamp, uint32_t timeoutMs) {
+  uint32_t now = millis();
+  if (timestamp == 0 || now < timestamp) return false; // Clock retrograde or not initialized
+  return (uint32_t)(now - timestamp) < timeoutMs;
 }
 
-float wrapAngle(float angle)
-{
-  return atan2f(sinf(angle), cosf(angle));
+bool isArmed() {
+  return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0;
 }
 
-bool fcFresh() { return fresh(lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS); }
-bool fcArmed() { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
-bool fcInGuided() { return fcCustomMode == COPTER_MODE_GUIDED; }
-bool isHoverMode() { return fcCustomMode == COPTER_MODE_ALT_HOLD || fcCustomMode == COPTER_MODE_LOITER || fcCustomMode == COPTER_MODE_FLOWHOLD; }
-
-bool rcFresh()
-{
-  if (!fresh(lastRcMs, RC_TIMEOUT_MS)) return false;
-  for (uint8_t index = 0; index < 4; index++) {
-    if (rcPwm[index] < 800 || rcPwm[index] > 2200) return false;
+float getAltitudeM() {
+  if (fresh(lastRangeMs, SENSOR_TIMEOUT_MS) && distanceCm > 0) {
+    return distanceCm * 0.01f;
   }
-  const uint16_t switchPwm = rcPwm[MODE_SWITCH_CHANNEL - 1];
-  return switchPwm >= 800 && switchPwm <= 2200;
+  return -localZ;
 }
 
-bool rangeReady()
-{
-  if (!fresh(lastRangeMs, SENSOR_TIMEOUT_MS)) return false;
-  if (rangeMinCm == 0 || rangeMaxCm == 0) return distanceCm > 0;
-  return distanceCm >= rangeMinCm && distanceCm <= rangeMaxCm;
+#ifndef RAD_TO_DEG
+#define RAD_TO_DEG 57.29577951308232f
+#endif
+
+float getTiltDeg() {
+  float rDeg = rollRad * RAD_TO_DEG;
+  float pDeg = pitchRad * RAD_TO_DEG;
+  return sqrtf(rDeg * rDeg + pDeg * pDeg);
 }
 
-bool attitudeReady()
-{
-  return fresh(lastAttitudeMs, SENSOR_TIMEOUT_MS) &&
-         isfinite(rollRad) && isfinite(pitchRad) && isfinite(actualYawRad);
+bool isFcConnected() {
+  return fresh(lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS);
 }
 
-bool sensorsReady()
-{
-  return fcFresh() && !fcFailsafe && positionFinite &&
-         fresh(lastPositionMs, SENSOR_TIMEOUT_MS) &&
-         fresh(lastFlowMs, SENSOR_TIMEOUT_MS) &&
-         flowQuality >= MIN_FLOW_QUALITY && rangeReady() && attitudeReady();
+bool isRcFresh() {
+  return fresh(lastRcMs, RC_TIMEOUT_MS);
 }
 
-float tiltDeg()
-{
-  const float rollDeg = fabsf(rollRad) * 57.2957795f;
-  const float pitchDeg = fabsf(pitchRad) * 57.2957795f;
-  return rollDeg > pitchDeg ? rollDeg : pitchDeg;
-}
-
-bool stateActive()
-{
-  return circleState != CircleState::IDLE &&
-         circleState != CircleState::COMPLETE &&
-         circleState != CircleState::ABORTED;
-}
-
-bool motionActive()
-{
-  return circleState == CircleState::BENCH_ACTIVE ||
-         circleState == CircleState::ENTRY_HOLD ||
-         circleState == CircleState::CIRCLE ||
-         circleState == CircleState::EXIT_HOLD;
-}
-
-void updateLed()
-{
-  uint8_t desiredState = 1;
-  const bool greenBlinkMode = !forceRedLed && autonomousControlActive &&
-                              fcFresh() && fcInGuided();
-  if (greenBlinkMode) {
-    desiredState = ((millis() / LED_HALF_PERIOD_MS) % 2U) == 0U ? 2 : 0;
+bool isPreArmReady() {
+  if (!isFcConnected()) {
+    rejectReason = "FC Disconnected";
+    return false;
   }
-
-  const uint8_t desiredMode = greenBlinkMode ? 1 : 0;
-  if (desiredMode != renderedLedMode) {
-    renderedLedMode = desiredMode;
-    if (Serial) Serial.println(greenBlinkMode ?
-      "[LED] GREEN_BLINK_2HZ" : "[LED] RED_SOLID");
+  if (fcFailsafe) {
+    rejectReason = "FC Failsafe Active";
+    return false;
   }
+  if (!fresh(lastFlowMs, SENSOR_TIMEOUT_MS) || flowQuality < MIN_FLOW_QUALITY) {
+    rejectReason = "Flow Qual < 35";
+    return false;
+  }
+  if (!fresh(lastRangeMs, SENSOR_TIMEOUT_MS) || distanceCm == 0) {
+    rejectReason = "LiDAR Range Invalid";
+    return false;
+  }
+  if (getTiltDeg() > MAX_LEVEL_TILT_DEG) {
+    rejectReason = "Vehicle Not Level";
+    return false;
+  }
+  if (isArmed()) {
+    rejectReason = "Already Armed";
+    return false;
+  }
+  rejectReason = "READY";
+  return true;
+}
 
-  if (desiredState == renderedLedState &&
-      (uint32_t)(millis() - lastLedWriteMs) < LED_REFRESH_INTERVAL_MS) return;
-  renderedLedState = desiredState;
-  lastLedWriteMs = millis();
-  if (desiredState == 1) {
-    statusLed.setPixelColor(0, statusLed.Color(255, 0, 0));
-  } else if (desiredState == 2) {
-    statusLed.setPixelColor(0, statusLed.Color(0, 255, 0));
-  } else {
-    statusLed.setPixelColor(0, 0);
+// =============================================================================
+// BLE Service & Characteristics (Nordic UART Service)
+// =============================================================================
+BLEService        uartService("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+BLECharacteristic rxChar("6E400002-B5A3-F393-E0A9-E50E24DCCA9E", BLEWrite | BLEWriteWithoutResponse, 64);
+BLECharacteristic txChar("6E400003-B5A3-F393-E0A9-E50E24DCCA9E", BLENotify, 64);
+
+// =============================================================================
+// MAVLink Output Helpers
+// =============================================================================
+void sendMavlink(mavlink_message_t &msg) {
+  uint8_t buf[MAVLINK_MAX_PACKET_LEN];
+  uint16_t len = mavlink_msg_to_send_buffer(buf, &msg);
+  Serial1.write(buf, len);
+}
+
+void sendHeartbeat() {
+  mavlink_message_t msg;
+  mavlink_msg_heartbeat_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    MAV_TYPE_ONBOARD_CONTROLLER,
+    MAV_AUTOPILOT_INVALID,
+    0, 0, MAV_STATE_ACTIVE
+  );
+  sendMavlink(msg);
+}
+
+void sendCommandLong(uint16_t command, float p1=0, float p2=0, float p3=0, float p4=0, float p5=0, float p6=0, float p7=0) {
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  mavlink_msg_command_long_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    fcSystemId, fcComponentId,
+    command, 0,
+    p1, p2, p3, p4, p5, p6, p7
+  );
+  sendMavlink(msg);
+}
+
+void setFlightMode(uint32_t customMode) {
+  sendCommandLong(
+    MAV_CMD_DO_SET_MODE,
+    (float)MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+    (float)customMode
+  );
+}
+
+void sendArmCommand(bool arm) {
+  sendCommandLong(
+    MAV_CMD_COMPONENT_ARM_DISARM,
+    arm ? 1.0f : 0.0f,
+    arm ? 0.0f : 21196.0f // 21196 = force disarm on ground contact
+  );
+}
+
+void requestDataStreams() {
+  mavlink_message_t msg;
+  mavlink_msg_request_data_stream_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    fcSystemId, fcComponentId,
+    0,  // MAV_DATA_STREAM_ALL
+    10, // 10 Hz
+    1   // Start
+  );
+  sendMavlink(msg);
+}
+
+void sendClimbSetpoint(float targetZ_ned, float vz_ned) {
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  // Use Position Z and Velocity Z; ignore X, Y position/velocity and accelerations
+  // Mask: 0b0000110111110011 -> controls Z position and Z velocity
+  static const uint16_t climbMask = 0b0000110111110011;
+  mavlink_msg_set_position_target_local_ned_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    millis(), fcSystemId, fcComponentId,
+    MAV_FRAME_LOCAL_NED, climbMask,
+    0.0f, 0.0f, targetZ_ned,
+    0.0f, 0.0f, vz_ned,
+    0.0f, 0.0f, 0.0f,
+    yawRad, 0.0f
+  );
+  sendMavlink(msg);
+}
+
+void sendTrajectorySetpoint(float x_ned, float y_ned, float z_ned, float vx_ned, float vy_ned, float vz_ned, float yaw_rad) {
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  // Mask = 0b0000110111000000 (0x0DC0) -> controls Pos XYZ, Vel XYZ, Yaw
+  static const uint16_t trajMask = 0x0DC0;
+  mavlink_msg_set_position_target_local_ned_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    millis(), fcSystemId, fcComponentId,
+    MAV_FRAME_LOCAL_NED, trajMask,
+    x_ned, y_ned, z_ned,
+    vx_ned, vy_ned, vz_ned,
+    0.0f, 0.0f, 0.0f,
+    yaw_rad, 0.0f
+  );
+  sendMavlink(msg);
+}
+
+// =============================================================================
+// Status LED Handler (NeoPixel on D0)
+// =============================================================================
+void updateStatusLed() {
+  uint32_t now = millis();
+  switch (currentPhase) {
+    case FlightPhase::STANDBY:
+      // Solid Cyan (Ready) or Slow Blink Yellow (Waiting for sensor checks)
+      if (isPreArmReady()) {
+        statusLed.setPixelColor(0, statusLed.Color(0, 150, 200)); // Cyan
+      } else {
+        bool blink = ((now / 500) % 2) == 0;
+        statusLed.setPixelColor(0, blink ? statusLed.Color(200, 150, 0) : 0);
+      }
+      break;
+
+    case FlightPhase::ARMING:
+    case FlightPhase::CLIMBING:
+      // Fast Blink Orange (Ascending in Guided)
+      {
+        bool blink = ((now / 150) % 2) == 0;
+        statusLed.setPixelColor(0, blink ? statusLed.Color(255, 120, 0) : 0);
+      }
+      break;
+
+    case FlightPhase::LOITER_HOVER:
+      // Solid Vibrant Green (Optical Flow Loiter Hold)
+      statusLed.setPixelColor(0, statusLed.Color(0, 255, 30));
+      break;
+
+    case FlightPhase::GUIDED_TRAJECTORY:
+      // Pulsing Magenta (Tracking Active GCS Trajectory: Circle/Ellipse/Line)
+      {
+        uint8_t bright = (uint8_t)(120 + 100 * sinf(now * 0.008f));
+        statusLed.setPixelColor(0, statusLed.Color(bright, 0, bright));
+      }
+      break;
+
+    case FlightPhase::DESCENT:
+      // Pulsing Amber (Descending in LAND)
+      {
+        uint8_t bright = (uint8_t)(100 + 100 * sinf(now * 0.006f));
+        statusLed.setPixelColor(0, statusLed.Color(bright, bright / 2, 0));
+      }
+      break;
+
+    case FlightPhase::TOUCHDOWN:
+    case FlightPhase::COMPLETE:
+      // Solid Calming Blue (Mission Accomplished)
+      statusLed.setPixelColor(0, statusLed.Color(0, 50, 255));
+      break;
+
+    case FlightPhase::MANUAL_OVERRIDE:
+    default:
+      // Fast Flash Red (Pilot Takeover / Abort Alert)
+      {
+        bool blink = ((now / 100) % 2) == 0;
+        statusLed.setPixelColor(0, blink ? statusLed.Color(255, 0, 0) : 0);
+      }
+      break;
   }
   statusLed.show();
 }
 
-void writeMavlink(const mavlink_message_t &message)
-{
-  uint8_t buffer[MAVLINK_MAX_PACKET_LEN];
-  const uint16_t length = mavlink_msg_to_send_buffer(buffer, &message);
-  Serial1.write(buffer, length);
-}
-
-void sendCommandLong(uint16_t command, float p1 = 0, float p2 = 0)
-{
-  if (fcSystemId == 0) return;
-  // Hard whitelist: never arm, take off, land, terminate or drive motors.
-  if (command != MAV_CMD_DO_SET_MODE && command != MAV_CMD_SET_MESSAGE_INTERVAL) return;
-  mavlink_message_t message;
-  mavlink_msg_command_long_pack(
-    XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &message,
-    fcSystemId, fcComponentId, command, 0,
-    p1, p2, 0, 0, 0, 0, 0);
-  writeMavlink(message);
-}
-
-void sendCompanionHeartbeat()
-{
-  mavlink_message_t message;
-  mavlink_msg_heartbeat_pack(
-    XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &message,
-    MAV_TYPE_ONBOARD_CONTROLLER, MAV_AUTOPILOT_INVALID,
-    0, 0, MAV_STATE_ACTIVE);
-  writeMavlink(message);
-}
-
-void requestMessageInterval(uint16_t message_id, int32_t interval_us)
-{
-  mavlink_message_t msg;
-  // 正しいMAVLink仕様: COMMAND_LONG (511: MAV_CMD_SET_MESSAGE_INTERVAL) を送信する
-  mavlink_msg_command_long_pack(
-      XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &msg,
-      fcSystemId, fcComponentId, 
-      511, // MAV_CMD_SET_MESSAGE_INTERVAL
-      0, // confirmation
-      message_id, // param1: Message ID
-      interval_us, // param2: Interval in us
-      0, 0, 0, 0, 0); // param3-7 unused
-  writeMavlink(msg);
-}
-
-void requestTelemetry()
-{
-  mavlink_message_t msg;
-  // 全てのストリーム（MAV_DATA_STREAM_ALL = 0）を10Hzで要求する（最も確実な古いMAVLink1形式）
-  mavlink_msg_request_data_stream_pack(
-      XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &msg,
-      fcSystemId, fcComponentId, 
-      0,    // req_stream_id: 0 = ALL
-      10,   // req_message_rate: 10 Hz
-      1     // start_stop: 1 = start
-  );
-  writeMavlink(msg);
-
-  lastTelemetryRequestMs = millis();
-  telemetryRequested = true;
-  Serial.println("[REQUEST] Sent REQUEST_DATA_STREAM (ALL, 10Hz) - The most universally supported method!");
-}
-
-void sendGuidedMode()
-{
-  sendCommandLong(MAV_CMD_DO_SET_MODE,
-                  (float)MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-                  (float)COPTER_MODE_GUIDED);
-}
-
-void sendHoverMode()
-{
-  sendCommandLong(MAV_CMD_DO_SET_MODE,
-                  (float)MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-                  (float)COPTER_MODE_ALT_HOLD);
-}
-
-void setState(CircleState state, const char *label)
-{
-  circleState = state;
-  stateStartedMs = millis();
-  Serial.print("[CIRCLE] ");
-  Serial.println(label);
-}
-
-void captureRcBaseline()
-{
-  for (uint8_t index = 0; index < 4; index++) rcBaseline[index] = rcPwm[index];
-  rcOverrideCandidateMs = 0;
-  Serial.print("[RC BASELINE] ");
-  Serial.print(rcBaseline[0]); Serial.print(',');
-  Serial.print(rcBaseline[1]); Serial.print(',');
-  Serial.print(rcBaseline[2]); Serial.print(',');
-  Serial.println(rcBaseline[3]);
-}
-
-int8_t movedStickIndex()
-{
-  if (!rcFresh()) return -1;
-  for (uint8_t index = 0; index < 4; index++) {
-    const uint16_t difference = rcPwm[index] > rcBaseline[index]
-      ? rcPwm[index] - rcBaseline[index]
-      : rcBaseline[index] - rcPwm[index];
-    if (difference >= RC_OVERRIDE_THRESHOLD_US) return (int8_t)index;
+// =============================================================================
+// State Transition Handler
+// =============================================================================
+void setPhase(FlightPhase newPhase, const char *reason) {
+  currentPhase = newPhase;
+  phaseStartedMs = millis();
+  if (newPhase == FlightPhase::DESCENT) {
+    landingSafetyState.init(phaseStartedMs);
   }
-  return -1;
+  Serial.print("\n[PHASE] -> ");
+  Serial.print(reason);
+  Serial.print(" (time: ");
+  Serial.print(millis() / 1000.0f, 2);
+  Serial.println("s)");
 }
 
-void beginAltHoldReturn(const char *reason)
-{
-  if (circleState == CircleState::WAIT_ALT_HOLD ||
-      circleState == CircleState::RETURN_FAILED) return;
-  autonomousControlActive = false;
-  triggerArmed = false;
-  triggerResetSinceMs = 0;
-  triggerHighSinceMs = 0;
-  forceRedLed = true;
-  renderedLedState = 255;
-  renderedLedMode = 255;
-  updateLed();
-  altHoldAttempts = 1;
-  altHoldRequestMs = millis();
-  modeRequestSequence = heartbeatSequence;
-  if (fcFresh() && rcFresh() && !fcFailsafe &&
-      (fcInGuided() || isHoverMode()) &&
-      rcPwm[MODE_SWITCH_CHANNEL - 1] > MODE_SWITCH_STABILIZE_MAX_US) {
-    sendHoverMode();
+void triggerAutonomousMission() {
+  if (currentPhase != FlightPhase::STANDBY && currentPhase != FlightPhase::COMPLETE) {
+    Serial.println("[START_REJECT] Mission already running or aborted.");
+    return;
   }
-  setState(CircleState::WAIT_ALT_HOLD, reason);
+  if (!isPreArmReady()) {
+    Serial.print("[START_REJECT] Pre-arm conditions not satisfied: ");
+    Serial.println(rejectReason);
+    return;
+  }
+
+  // Capture RC Stick baseline for intervention detection
+  if (isRcFresh()) {
+    for (uint8_t i = 0; i < 4; i++) rcBaseline[i] = rcPwm[i];
+  }
+
+  // Step 1: Ensure FC is in ALT_HOLD before Arming
+  Serial.println("[MISSION] Initializing Takeoff Sequence...");
+  setFlightMode(COPTER_MODE_ALT_HOLD);
+  delay(100);
+
+  // Send ARM command
+  Serial.println("[MISSION] Commanding Motor ARM in ALT_HOLD...");
+  sendArmCommand(true);
+  setPhase(FlightPhase::ARMING, "ARMING_IN_ALT_HOLD");
 }
 
-void evaluateStickIntervention()
-{
-  if (!(motionActive() || circleState == CircleState::WAIT_GUIDED)) {
+void abortToManual(const char *reason) {
+  Serial.print("\n[ABORT] Manual Takeover Triggered: ");
+  Serial.println(reason);
+  setFlightMode(COPTER_MODE_ALT_HOLD);
+  setPhase(FlightPhase::MANUAL_OVERRIDE, reason);
+}
+
+void commandImmediateLanding(const char *reason) {
+  Serial.print("\n[LANDING] Commanding Immediate LAND Mode: ");
+  Serial.println(reason);
+  setFlightMode(COPTER_MODE_LAND);
+  setPhase(FlightPhase::DESCENT, reason);
+}
+
+// =============================================================================
+// Pilot Stick Intervention Check
+// =============================================================================
+void checkPilotIntervention() {
+  // Only monitor during autonomous flight phases
+  if (currentPhase != FlightPhase::CLIMBING &&
+      currentPhase != FlightPhase::LOITER_HOVER &&
+      currentPhase != FlightPhase::GUIDED_TRAJECTORY &&
+      currentPhase != FlightPhase::DESCENT) {
     rcOverrideCandidateMs = 0;
     return;
   }
-  const int8_t movedIndex = movedStickIndex();
-  if (movedIndex < 0) {
+
+  if (!isRcFresh()) return;
+
+  // Check if roll, pitch, throttle, or yaw stick deviated significantly from baseline
+  bool stickMoved = false;
+  for (uint8_t i = 0; i < 4; i++) {
+    uint16_t diff = rcPwm[i] > rcBaseline[i] ? (rcPwm[i] - rcBaseline[i]) : (rcBaseline[i] - rcPwm[i]);
+    if (diff >= RC_OVERRIDE_DELTA_US) {
+      stickMoved = true;
+      break;
+    }
+  }
+
+  if (!stickMoved) {
     rcOverrideCandidateMs = 0;
     return;
   }
+
   if (rcOverrideCandidateMs == 0) {
     rcOverrideCandidateMs = millis();
     return;
   }
-  if ((uint32_t)(millis() - rcOverrideCandidateMs) >= RC_OVERRIDE_CONFIRM_MS) {
-    Serial.print("[RC OVERRIDE] CH");
-    Serial.print(movedIndex + 1);
-    Serial.println(" moved");
-    beginAltHoldReturn("RC_OVERRIDE_ALT_HOLD");
+
+  // Stick moved consistently for >= 100 ms -> immediate abort to pilot control
+  if (millis() - rcOverrideCandidateMs >= 100) {
+    abortToManual("PILOT_RC_STICK_OVERRIDE");
   }
 }
 
-bool startConditionsReady()
-{
-#if ENABLE_CIRCLE_FLIGHT == 0
-  rejectReason = "ENABLE_CIRCLE_FLIGHT is 0";
-  Serial.println("[START REJECT] " + rejectReason);
-  return false;
-#endif
-  if (!fcArmed()) {
-    rejectReason = "FC is not armed";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!isHoverMode()) {
-    rejectReason = "FC is not in AltHold";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!rcFresh()) {
-    rejectReason = "RC signal lost (Timeout)";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!fcFresh()) {
-    rejectReason = "MAVLink Heartbeat lost";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (fcFailsafe) {
-    rejectReason = "FC Failsafe active";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!positionFinite) {
-    rejectReason = "Position is NaN/Inf";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!fresh(lastPositionMs, SENSOR_TIMEOUT_MS)) {
-    rejectReason = "Position data timeout";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!fresh(lastFlowMs, SENSOR_TIMEOUT_MS)) {
-    rejectReason = "Flow data timeout";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (flowQuality < MIN_FLOW_QUALITY) {
-    rejectReason = "Flow Qual < " + String(MIN_FLOW_QUALITY);
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!rangeReady()) {
-    rejectReason = "Rangefinder timeout";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (!attitudeReady()) {
-    rejectReason = "Attitude timeout";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if ((-localZ * 100.0f) < START_MIN_ALTITUDE_CM || (-localZ * 100.0f) > START_MAX_ALTITUDE_CM) {
-    rejectReason = "Altitude must be 0.5-2.0m";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (hypotf(velocityX, velocityY) > START_MAX_HORIZONTAL_SPEED_M_S ||
-      fabsf(velocityZ) > START_MAX_VERTICAL_SPEED_M_S) {
-    rejectReason = "Hover speed too high";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  if (tiltDeg() > START_MAX_TILT_DEG) {
-    rejectReason = "Vehicle not level";
-    Serial.println("[START REJECT] " + rejectReason);
-    return false;
-  }
-  rejectReason = "NONE";
-  return true;
-}
+// =============================================================================
+// Autonomous Flight State Machine
+// =============================================================================
+void updateFlightStateMachine() {
+  uint32_t now = millis();
 
-bool benchConditionsReady()
-{
-  if (!fcFresh() || !rcFresh() || fcFailsafe) return false;
-  if (fcArmed() || !isHoverMode()) return false;
-  // Bench test is intentionally permitted close to the floor.
-  return distanceCm <= 25;
-}
-
-void startFlightCircle()
-{
-  if (!startConditionsReady()) {
-    triggerArmed = false;
-    triggerHighSinceMs = 0;
-    return;
+  // Detect retrograde clock jump and protect against uint32 underflow
+  if (now < phaseStartedMs) {
+    phaseStartedMs = now;
   }
-  benchRun = false;
-  autonomousControlActive = false;
-  forceRedLed = false;
-  sensorUnsafeSinceMs = 0;
-  motionUnsafeSinceMs = 0;
-  captureRcBaseline();
-  modeRequestSequence = heartbeatSequence;
-  sendGuidedMode();
-  setState(CircleState::WAIT_GUIDED, "GUIDED_REQUESTED");
-}
+  uint32_t phaseElapsed = (uint32_t)(now - phaseStartedMs);
+  float currentAlt = getAltitudeM();
 
-void startBenchCircle()
-{
-  if (!benchConditionsReady()) {
-    Serial.println("[BENCH REJECT] disarmed AltHold, fresh RC/FC and <=25cm required");
-    triggerArmed = false;
-    triggerHighSinceMs = 0;
-    return;
-  }
-  benchRun = true;
-  autonomousControlActive = false;
-  forceRedLed = false;
-  captureRcBaseline();
-  modeRequestSequence = heartbeatSequence;
-  sendGuidedMode();
-  setState(CircleState::WAIT_GUIDED, "BENCH_GUIDED_REQUESTED");
-}
-
-void updateModeSwitchTrigger()
-{
-  if (!fcFresh() || fcFailsafe || !rcFresh() || stateActive()) {
-    triggerHighSinceMs = 0;
-    triggerResetSinceMs = 0;
-    if (!fcFresh() || !rcFresh() || fcFailsafe) triggerArmed = false;
-    return;
-  }
-  const uint16_t modePwm = rcPwm[MODE_SWITCH_CHANNEL - 1];
-  if (modePwm <= MODE_SWITCH_RESET_MAX_US) {
-    triggerHighSinceMs = 0;
-    if (triggerResetSinceMs == 0) triggerResetSinceMs = millis();
-    if ((uint32_t)(millis() - triggerResetSinceMs) >= MODE_SWITCH_RESET_CONFIRM_MS) {
-      triggerArmed = true;
-      forceRedLed = false;
+  // In-flight safety monitoring
+  if (currentPhase == FlightPhase::CLIMBING ||
+      currentPhase == FlightPhase::LOITER_HOVER ||
+      currentPhase == FlightPhase::GUIDED_TRAJECTORY ||
+      currentPhase == FlightPhase::DESCENT) {
+    // Excessive tilt check
+    if (getTiltDeg() > MAX_FLIGHT_TILT_DEG) {
+      abortToManual("EXCESSIVE_TILT_LIMIT_EXCEEDED");
+      return;
     }
-    return;
-  }
-  triggerResetSinceMs = 0;
-  if (modePwm < MODE_SWITCH_TRIGGER_MIN_US || !triggerArmed ||
-      !isHoverMode()) {
-    triggerHighSinceMs = 0;
-    return;
-  }
-  if (triggerHighSinceMs == 0) {
-    triggerHighSinceMs = millis();
-    Serial.println("[TRIGGER] lower switch; checking stable AltHold for 1s");
-    return;
-  }
-  if ((uint32_t)(millis() - triggerHighSinceMs) <
-      MODE_SWITCH_TRIGGER_CONFIRM_MS) return;
-  if (fcArmed()) startFlightCircle(); else startBenchCircle();
-}
-
-void evaluateModeSwitchIntervention()
-{
-  if (!stateActive() || !rcFresh()) return;
-  const uint16_t modePwm = rcPwm[MODE_SWITCH_CHANNEL - 1];
-  if (modePwm > MODE_SWITCH_RESET_MAX_US) return;
-  if (modePwm <= MODE_SWITCH_STABILIZE_MAX_US) {
-    autonomousControlActive = false;
-    forceRedLed = true;
-    benchRun = false;
-    triggerArmed = false;
-    setState(CircleState::ABORTED, "MODE_SWITCH_STABILIZE");
-    return;
-  }
-  if (circleState != CircleState::WAIT_ALT_HOLD &&
-      circleState != CircleState::RETURN_FAILED) {
-    beginAltHoldReturn("MODE_SWITCH_ALT_HOLD");
-  }
-}
-
-void defineCircleGeometry()
-{
-  startX = localX;
-  startY = localY;
-  startZ = localZ;
-  initialYawRad = actualYawRad;
-  forwardN = cosf(initialYawRad);
-  forwardE = sinf(initialYawRad);
-  rightN = -sinf(initialYawRad);
-  rightE = cosf(initialYawRad);
-  const float direction = CIRCLE_TO_PILOT_RIGHT ? 1.0f : -1.0f;
-  centerX = startX + direction * CIRCLE_RADIUS_M * rightN;
-  centerY = startY + direction * CIRCLE_RADIUS_M * rightE;
-  targetX = startX;
-  targetY = startY;
-  targetZ = startZ;
-  targetVx = 0;
-  targetVy = 0;
-  orbitObservationStarted = false;
-  actualOrbitAngle = 0;
-  maxTrackingError = 0;
-  maxHeightError = 0;
-  maxRadialError = 0;
-  Serial.print("[GEOMETRY] radius_m="); Serial.print(CIRCLE_RADIUS_M, 2);
-  Serial.print(" laps="); Serial.println(CIRCLE_LAPS);
-}
-
-void calculatePolygonTarget(uint32_t elapsedMs)
-{
-  static constexpr uint8_t CIRCLE_SEGMENTS = 8;
-  static constexpr uint32_t SEGMENT_DURATION_MS = 2500; // 2.5s per stop-and-go point
-
-  uint32_t segmentIndex = elapsedMs / SEGMENT_DURATION_MS;
-  // For Figure 8, one lap is 16 segments (two circles)
-  uint32_t lapSegmentIndex = segmentIndex % 16;
-  bool isRightCircle = (lapSegmentIndex < CIRCLE_SEGMENTS);
-
-  float targetSegment = (float)(lapSegmentIndex + 1);
-  if (!isRightCircle) {
-    targetSegment -= CIRCLE_SEGMENTS;
-  }
-
-  const float direction = isRightCircle ? 1.0f : -1.0f;
-  const float angle = direction * targetSegment * (TWO_PI_F / CIRCLE_SEGMENTS);
-
-  // Center of the current circle
-  float curCenterX = startX + CIRCLE_RADIUS_M * rightN * direction;
-  float curCenterY = startY + CIRCLE_RADIUS_M * rightE * direction;
-
-  // Radial vector from center to start point
-  float curRadialN = -rightN * direction;
-  float curRadialE = -rightE * direction;
-
-  const float cosine = cosf(angle);
-  const float sine = sinf(angle);
-
-  targetX = curCenterX + CIRCLE_RADIUS_M * (curRadialN * cosine + forwardN * sine * direction);
-  targetY = curCenterY + CIRCLE_RADIUS_M * (curRadialE * cosine + forwardE * sine * direction);
-  targetZ = startZ;
-
-  // Set feedforward velocity to 0 to force the PID controller to stop at the vertex
-  targetVx = 0.0f;
-  targetVy = 0.0f;
-}
-
-void sendTarget()
-{
-  if (benchRun || !fcFresh() || !fcArmed() || !fcInGuided() ||
-      !rcFresh() || !sensorsReady() || !autonomousControlActive ||
-      !motionActive() || rcOverrideCandidateMs != 0) return;
-  mavlink_message_t message;
-  // 2496 = use XYZ position, XYZ velocity and yaw; ignore acceleration/yaw-rate.
-  static const uint16_t positionVelocityYawMask = 2496;
-  mavlink_msg_set_position_target_local_ned_pack(
-    XIAO_SYSTEM_ID, XIAO_COMPONENT_ID, &message,
-    millis(), fcSystemId, fcComponentId,
-    MAV_FRAME_LOCAL_NED, positionVelocityYawMask,
-    targetX, targetY, targetZ,
-    targetVx, targetVy, 0,
-    0, 0, 0,
-    initialYawRad, 0);
-  writeMavlink(message);
-  lastTargetMs = millis();
-}
-
-void refreshTarget()
-{
-  if ((uint32_t)(millis() - lastTargetMs) >= TARGET_INTERVAL_MS) sendTarget();
-}
-
-void observeOrbitPosition()
-{
-  if (circleState != CircleState::CIRCLE || !positionFinite) return;
-  const float relN = localX - centerX;
-  const float relE = localY - centerY;
-  const float relForward = relN * forwardN + relE * forwardE;
-  const float relRight = relN * rightN + relE * rightE;
-  const float direction = CIRCLE_TO_PILOT_RIGHT ? 1.0f : -1.0f;
-  const float rawAngle = atan2f(relForward * direction, -relRight * direction);
-  if (!orbitObservationStarted) {
-    orbitObservationStarted = true;
-    lastOrbitRawAngle = rawAngle;
-  } else {
-    actualOrbitAngle += wrapAngle(rawAngle - lastOrbitRawAngle) * direction;
-    lastOrbitRawAngle = rawAngle;
-  }
-  const float tracking = hypotf(localX - targetX, localY - targetY);
-  const float height = fabsf(localZ - startZ);
-  const float radial = fabsf(hypotf(relN, relE) - CIRCLE_RADIUS_M);
-  if (tracking > maxTrackingError) maxTrackingError = tracking;
-  if (height > maxHeightError) maxHeightError = height;
-  if (radial > maxRadialError) maxRadialError = radial;
-}
-
-bool circleVerified()
-{
-  const float expected = TWO_PI_F * CIRCLE_LAPS;
-  const float finalPositionError = hypotf(localX - startX, localY - startY);
-  const float finalHeightError = fabsf(localZ - startZ);
-  const float minimumAngle = FINAL_ORBIT_MIN_RAD_PER_LAP * CIRCLE_LAPS;
-  const float maximumAngle = FINAL_ORBIT_MAX_RAD_PER_LAP * CIRCLE_LAPS;
-  Serial.print("[VERIFY] orbit_rad="); Serial.print(actualOrbitAngle, 2);
-  Serial.print(" expected="); Serial.print(expected, 2);
-  Serial.print(" final_xy_m="); Serial.print(finalPositionError, 2);
-  Serial.print(" final_z_m="); Serial.print(finalHeightError, 2);
-  Serial.print(" max_track_m="); Serial.print(maxTrackingError, 2);
-  Serial.print(" max_radial_m="); Serial.println(maxRadialError, 2);
-  return orbitObservationStarted &&
-         actualOrbitAngle >= minimumAngle && actualOrbitAngle <= maximumAngle &&
-         finalPositionError <= FINAL_POSITION_TOLERANCE_M &&
-         finalHeightError <= FINAL_HEIGHT_TOLERANCE_M &&
-         maxTrackingError <= MAX_TRACKING_ERROR_M &&
-         maxHeightError <= MAX_HEIGHT_ERROR_M &&
-         maxRadialError <= MAX_RADIAL_ERROR_M;
-}
-
-void updateCircle()
-{
-  if (!stateActive()) return;
-  evaluateModeSwitchIntervention();
-  if (!stateActive()) return;
-  const uint32_t nowMs = millis();
-  const uint32_t stateElapsedMs = nowMs - stateStartedMs;
-
-  if (!fcFresh()) {
-    beginAltHoldReturn("FC_TIMEOUT");
-    return;
-  }
-  if (fcFailsafe) {
-    autonomousControlActive = false;
-    forceRedLed = true;
-    benchRun = false;
-    setState(CircleState::RETURN_FAILED, "FC_FAILSAFE_PILOT_REQUIRED");
-    return;
-  }
-
-  if (circleState == CircleState::WAIT_ALT_HOLD ||
-      circleState == CircleState::RETURN_FAILED) {
-    if (heartbeatSequence != modeRequestSequence &&
-        isHoverMode()) {
-      autonomousControlActive = false;
-      benchRun = false;
-      forceRedLed = true;
-      setState(CircleState::COMPLETE, "ALT_HOLD_CONFIRMED");
-    } else if (heartbeatSequence != modeRequestSequence &&
-               !fcInGuided() && !isHoverMode()) {
-      autonomousControlActive = false;
-      benchRun = false;
-      forceRedLed = true;
-      setState(CircleState::ABORTED, "PILOT_MODE_OVERRIDE");
-    } else if (circleState == CircleState::WAIT_ALT_HOLD &&
-               (uint32_t)(nowMs - altHoldRequestMs) >= ALT_HOLD_RETRY_MS) {
-      if (altHoldAttempts < ALT_HOLD_MAX_ATTEMPTS && rcFresh() &&
-          rcPwm[MODE_SWITCH_CHANNEL - 1] > MODE_SWITCH_STABILIZE_MAX_US) {
-        altHoldAttempts++;
-        altHoldRequestMs = nowMs;
-        sendHoverMode();
-        Serial.println("[CIRCLE] retrying AltHold; no LAND fallback");
-      } else {
-        setState(CircleState::RETURN_FAILED,
-                 "RETURN_UNCONFIRMED_PILOT_REQUIRED");
-      }
-    }
-    return;
-  }
-
-  if (circleState != CircleState::WAIT_GUIDED && !fcInGuided()) {
-    autonomousControlActive = false;
-    forceRedLed = true;
-    benchRun = false;
-    setState(CircleState::ABORTED, "PILOT_MODE_OVERRIDE");
-    return;
-  }
-  if (benchRun && fcArmed()) {
-    beginAltHoldReturn("BENCH_ARMED_ABORT");
-    return;
-  }
-  if (!benchRun && !fcArmed()) {
-    beginAltHoldReturn("DISARMED");
-    return;
-  }
-
-  if (circleState == CircleState::WAIT_GUIDED) {
-    if (fcInGuided() && heartbeatSequence != modeRequestSequence) {
-      if (!rcFresh() || (!benchRun && !sensorsReady())) {
-        beginAltHoldReturn("GUIDED_ADMISSION_LOST");
+    // Sensor dropout check
+    if (!fresh(lastFlowMs, SENSOR_TIMEOUT_MS) || !fresh(lastRangeMs, SENSOR_TIMEOUT_MS)) {
+      if (sensorUnsafeSinceMs == 0) sensorUnsafeSinceMs = now;
+      if (now - sensorUnsafeSinceMs >= SENSOR_TIMEOUT_MS) {
+        commandImmediateLanding("SENSOR_DROPOUT_FAILSAFE");
         return;
       }
-      autonomousControlActive = true;
-      if (benchRun) {
-        setState(CircleState::BENCH_ACTIVE, "BENCH_GREEN_MOVE_STICK");
-      } else {
-        if ((-localZ * 100.0f) < START_MIN_ALTITUDE_CM ||
-            (-localZ * 100.0f) > START_MAX_ALTITUDE_CM ||
-            hypotf(velocityX, velocityY) > START_MAX_HORIZONTAL_SPEED_M_S ||
-            fabsf(velocityZ) > START_MAX_VERTICAL_SPEED_M_S ||
-            tiltDeg() > START_MAX_TILT_DEG) {
-          beginAltHoldReturn("GUIDED_HOVER_LOST");
-          return;
+    } else {
+      sensorUnsafeSinceMs = 0;
+    }
+  }
+
+  switch (currentPhase) {
+    case FlightPhase::STANDBY:
+      // Drone resting on ground; keep FC informed of our presence
+      break;
+
+    case FlightPhase::ARMING:
+      // Wait for FC to confirm armed status
+      if (isArmed()) {
+        Serial.println("[MISSION] FC Armed confirmed! Switching to GUIDED for climb...");
+        takeoffOriginX = localX;
+        takeoffOriginY = localY;
+        setFlightMode(COPTER_MODE_GUIDED);
+        setPhase(FlightPhase::CLIMBING, "GUIDED_CLIMB_TO_0.75M");
+      } else if (phaseElapsed >= 4000) {
+        // Retry ARM command if not confirmed within 4s
+        sendArmCommand(true);
+        phaseStartedMs = now;
+      }
+      break;
+
+    case FlightPhase::CLIMBING:
+      // Stream Guided setpoints to ascend gently to TARGET_ALTITUDE_M (0.75 m)
+      if (now - lastTargetSendMs >= 100) {
+        lastTargetSendMs = now;
+        sendClimbSetpoint(-TARGET_ALTITUDE_M, -CLIMB_SPEED_M_S);
+      }
+
+      // Check if target altitude reached
+      if (currentAlt >= (TARGET_ALTITUDE_M - 0.08f)) {
+        Serial.println("[MISSION] Target altitude (0.75m) reached! Transitioning to LOITER...");
+        setFlightMode(COPTER_MODE_LOITER);
+        setPhase(FlightPhase::LOITER_HOVER, "LOITER_OPTICAL_FLOW_HOVER");
+      } else if (phaseElapsed >= TAKEOFF_TIMEOUT_MS) {
+        Serial.println("[WARNING] Climb timeout reached. Forcing transition to LOITER...");
+        setFlightMode(COPTER_MODE_LOITER);
+        setPhase(FlightPhase::LOITER_HOVER, "LOITER_TIMEOUT_TRANSITION");
+      }
+      break;
+
+    case FlightPhase::LOITER_HOVER:
+      // Holding position and altitude autonomously using Optical Flow & LiDAR.
+      // If GCS sends active trajectory target, switch to GUIDED_TRAJECTORY
+      if (fresh(lastTgtReceivedMs, TRAJECTORY_TIMEOUT_MS)) {
+        Serial.println("[MISSION] GCS Trajectory Target active. Switching to GUIDED...");
+        setFlightMode(COPTER_MODE_GUIDED);
+        setPhase(FlightPhase::GUIDED_TRAJECTORY, "GUIDED_TRAJECTORY_FOLLOWING");
+      } else if (phaseElapsed >= DEFAULT_HOVER_TIMEOUT_MS) {
+        Serial.println("[MISSION] Max hover ceiling reached. Transitioning to LAND...");
+        setFlightMode(COPTER_MODE_LAND);
+        setPhase(FlightPhase::DESCENT, "LAND_VERTICAL_DESCENT");
+      }
+      break;
+
+    case FlightPhase::GUIDED_TRAJECTORY:
+      // In GUIDED mode, relay GCS setpoints at 10Hz
+      if (fresh(lastTgtReceivedMs, TRAJECTORY_TIMEOUT_MS)) {
+        if (now - lastTargetSendMs >= 100) {
+          lastTargetSendMs = now;
+          // Apply takeoff origin offset so GCS targets are relative to takeoff position
+          float cmdX = takeoffOriginX + tgtPosX_ned;
+          float cmdY = takeoffOriginY + tgtPosY_ned;
+          sendTrajectorySetpoint(cmdX, cmdY, tgtPosZ_ned, tgtVx_ned, tgtVy_ned, tgtVz_ned, tgtYaw_rad);
         }
-        defineCircleGeometry();
-        setState(CircleState::ENTRY_HOLD, "ENTRY_HOLD_3S");
-        sendTarget();
-      }
-    } else if (!isHoverMode() && !fcInGuided()) {
-      autonomousControlActive = false;
-      forceRedLed = true;
-      setState(CircleState::ABORTED, "PILOT_MODE_OVERRIDE");
-    } else if (stateElapsedMs >= GUIDED_MODE_TIMEOUT_MS) {
-      beginAltHoldReturn("GUIDED_TIMEOUT");
-    }
-    return;
-  }
-
-  if (circleState == CircleState::BENCH_ACTIVE) {
-    if (stateElapsedMs >= BENCH_GREEN_MS) beginAltHoldReturn("BENCH_COMPLETE");
-    return;
-  }
-
-  if (circleState == CircleState::ENTRY_HOLD) {
-    targetX = startX; targetY = startY; targetZ = startZ;
-    targetVx = 0; targetVy = 0;
-    refreshTarget();
-    if (stateElapsedMs >= ENTRY_HOLD_MS) {
-      circleStartedMs = nowMs;
-      orbitObservationStarted = false;
-      actualOrbitAngle = 0;
-      setState(CircleState::CIRCLE, "CLOCKWISE_CIRCLE_START");
-    }
-    return;
-  }
-
-  if (circleState == CircleState::CIRCLE) {
-    static constexpr uint8_t CIRCLE_SEGMENTS = 8;
-    static constexpr uint32_t SEGMENT_DURATION_MS = 2500;
-    const uint32_t durationMs = SEGMENT_DURATION_MS * CIRCLE_SEGMENTS * CIRCLE_LAPS;
-    const uint32_t elapsedMs = nowMs - circleStartedMs;
-
-    calculatePolygonTarget(elapsedMs);
-    refreshTarget();
-    if (elapsedMs >= durationMs) {
-      targetX = startX; targetY = startY; targetZ = startZ;
-      targetVx = 0; targetVy = 0;
-      setState(CircleState::EXIT_HOLD, "CIRCLE_DONE_EXIT_HOLD_3S");
-      sendTarget();
-    }
-    return;
-  }
-
-  if (circleState == CircleState::EXIT_HOLD) {
-    targetX = startX; targetY = startY; targetZ = startZ;
-    targetVx = 0; targetVy = 0;
-    refreshTarget();
-    if (stateElapsedMs >= EXIT_HOLD_MS) {
-      if (circleVerified()) {
-        Serial.println("[CIRCLE] VERIFIED_ONE_OR_MORE_FULL_LAPS");
-        beginAltHoldReturn("CIRCLE_COMPLETE_ALT_HOLD");
       } else {
-        beginAltHoldReturn("CIRCLE_NOT_VERIFIED_ALT_HOLD");
+        // Stream stopped or lost -> fail-safe fallback to LOITER position hold
+        Serial.println("[WARNING] Trajectory stream lost. Falling back to LOITER...");
+        setFlightMode(COPTER_MODE_LOITER);
+        setPhase(FlightPhase::LOITER_HOVER, "LOITER_STREAM_TIMEOUT_FALLBACK");
       }
+      break;
+
+    case FlightPhase::DESCENT: {
+      // Build snapshot for functional landing safety evaluation
+      LandingTelemetrySnapshot telem;
+      telem.nowMs = now;
+      telem.lastHeartbeatMs = lastHeartbeatMs;
+      telem.armed = isArmed();
+      telem.lastRangeMs = lastRangeMs;
+      telem.rangeTimeBootMs = rangeTimeBootMs;
+      telem.distanceCm = distanceCm;
+      telem.lastPositionMs = lastPositionMs;
+      telem.posTimeBootMs = posTimeBootMs;
+      telem.localZ = localZ;
+      telem.velocityZ = velocityZ;
+      telem.lastAttitudeMs = lastAttitudeMs;
+      telem.tiltDeg = getTiltDeg();
+
+      LandingDecision decision = evaluateDescentSafety(telem, landingSafetyState);
+
+      if (decision == LandingDecision::NATURAL_DISARM) {
+        Serial.println("[TOUCHDOWN] FC disarm telemetry confirmed. Transitioning to TOUCHDOWN...");
+        setPhase(FlightPhase::TOUCHDOWN, "FC_DISARMED_CONFIRMED");
+      } else if (decision == LandingDecision::EXECUTE_DISARM) {
+        Serial.print("[TOUCHDOWN] Multi-sensor ground contact confirmed (LiDAR: ");
+        Serial.print(distanceCm);
+        Serial.print(" cm, EKF alt: ");
+        Serial.print((-localZ) * 100.0f, 1);
+        Serial.println(" cm). Executing motor DISARM command...");
+        sendArmCommand(false);
+        setPhase(FlightPhase::TOUCHDOWN, "TOUCHDOWN_MULTI_SENSOR_DISARM");
+      } else if (decision == LandingDecision::ABORT_TO_ALT_HOLD) {
+        Serial.println("[WARNING] Landing timeout reached without confirmed touchdown. ABORTING to ALT_HOLD manual recovery (never disarm mid-air!)...");
+        abortToManual("LANDING_TIMEOUT_NO_TOUCHDOWN");
+      }
+      break;
     }
+
+    case FlightPhase::TOUCHDOWN: {
+      // Build snapshot to verify disarm confirmation
+      LandingTelemetrySnapshot telem;
+      telem.nowMs = now;
+      telem.lastHeartbeatMs = lastHeartbeatMs;
+      telem.armed = isArmed();
+      telem.lastRangeMs = lastRangeMs;
+      telem.rangeTimeBootMs = rangeTimeBootMs;
+      telem.distanceCm = distanceCm;
+      telem.lastPositionMs = lastPositionMs;
+      telem.posTimeBootMs = posTimeBootMs;
+      telem.localZ = localZ;
+      telem.velocityZ = velocityZ;
+      telem.lastAttitudeMs = lastAttitudeMs;
+      telem.tiltDeg = getTiltDeg();
+
+      bool resendDisarm = false;
+      bool confirmedComplete = evaluateTouchdownConfirmation(telem, landingSafetyState, resendDisarm);
+
+      if (confirmedComplete) {
+        Serial.println("[MISSION] Motor DISARM physically confirmed by FC. Switching to ALT_HOLD standby.");
+        setFlightMode(COPTER_MODE_ALT_HOLD);
+        setPhase(FlightPhase::COMPLETE, "MISSION_COMPLETED_SAFE_ON_GROUND");
+      } else if (resendDisarm) {
+        // Only resend disarm while ground contact remains physically valid and unexpired
+        if (phaseElapsed >= 500 && (millis() % 250 < 20)) {
+          sendArmCommand(false);
+        }
+      }
+      break;
+    }
+
+    case FlightPhase::COMPLETE:
+    case FlightPhase::MANUAL_OVERRIDE:
+      // Idle states
+      break;
   }
 }
 
-void checkSafety()
-{
-  if (!(motionActive() || circleState == CircleState::WAIT_GUIDED)) {
-    sensorUnsafeSinceMs = 0;
-    motionUnsafeSinceMs = 0;
-    return;
-  }
-  if (!fcFresh() || !rcFresh() || fcFailsafe) {
-    beginAltHoldReturn("LINK_OR_FC_UNSAFE");
-    return;
-  }
-  if (benchRun) return;
-  if (!sensorsReady()) {
-    if (sensorUnsafeSinceMs == 0) sensorUnsafeSinceMs = millis();
-    if ((uint32_t)(millis() - sensorUnsafeSinceMs) >= BAD_SENSOR_GRACE_MS)
-      beginAltHoldReturn("SENSOR_FAIL_ALT_HOLD");
-    return;
-  }
-  sensorUnsafeSinceMs = 0;
-
-  // The circle origin is captured only after a new Guided heartbeat. While
-  // waiting, revalidation in updateCircle() checks the live hover conditions;
-  // do not compare against the still-uninitialised startZ here.
-  if (circleState == CircleState::WAIT_GUIDED) {
-    motionUnsafeSinceMs = 0;
-    return;
-  }
-
-  const bool outsideMotionLimits =
-    (-localZ * 100.0f) < FLIGHT_MIN_ALTITUDE_CM ||
-    (-localZ * 100.0f) > FLIGHT_MAX_ALTITUDE_CM ||
-    fabsf(localZ - startZ) > MAX_HEIGHT_ERROR_M ||
-    hypotf(velocityX, velocityY) > FLIGHT_MAX_HORIZONTAL_SPEED_M_S ||
-    fabsf(velocityZ) > FLIGHT_MAX_VERTICAL_SPEED_M_S ||
-    tiltDeg() > FLIGHT_MAX_TILT_DEG ||
-    (circleState == CircleState::CIRCLE &&
-     hypotf(localX - targetX, localY - targetY) > MAX_TRACKING_ERROR_M);
-  if (!outsideMotionLimits) {
-    motionUnsafeSinceMs = 0;
-    return;
-  }
-  if (motionUnsafeSinceMs == 0) motionUnsafeSinceMs = millis();
-  if ((uint32_t)(millis() - motionUnsafeSinceMs) >= MOTION_LIMIT_GRACE_MS)
-    beginAltHoldReturn("MOTION_LIMIT_ALT_HOLD");
-}
-
-void storeRcChannels(const mavlink_rc_channels_t &channels)
-{
-  rcPwm[0] = channels.chan1_raw; rcPwm[1] = channels.chan2_raw;
-  rcPwm[2] = channels.chan3_raw; rcPwm[3] = channels.chan4_raw;
-  rcPwm[4] = channels.chan5_raw; rcPwm[5] = channels.chan6_raw;
-  rcPwm[6] = channels.chan7_raw; rcPwm[7] = channels.chan8_raw;
-  rcPwm[8] = channels.chan9_raw; rcPwm[9] = channels.chan10_raw;
-  rcPwm[10] = channels.chan11_raw; rcPwm[11] = channels.chan12_raw;
-  rcPwm[12] = channels.chan13_raw; rcPwm[13] = channels.chan14_raw;
-  rcPwm[14] = channels.chan15_raw; rcPwm[15] = channels.chan16_raw;
-  rcPwm[16] = channels.chan17_raw; rcPwm[17] = channels.chan18_raw;
-}
-
-void handleMavlink(const mavlink_message_t &message)
-{
-  if (message.msgid != MAVLINK_MSG_ID_HEARTBEAT &&
-      message.msgid != MAVLINK_MSG_ID_LOCAL_POSITION_NED &&
-      message.msgid != MAVLINK_MSG_ID_ATTITUDE &&
-      message.msgid != MAVLINK_MSG_ID_VFR_HUD &&
-      message.msgid != MAVLINK_MSG_ID_OPTICAL_FLOW &&
-      message.msgid != MAVLINK_MSG_ID_DISTANCE_SENSOR &&
-      message.msgid != MAVLINK_MSG_ID_RC_CHANNELS &&
-      message.msgid != MAVLINK_MSG_ID_SYS_STATUS &&
-      message.msgid != MAVLINK_MSG_ID_COMMAND_ACK &&
-      message.msgid != MAVLINK_MSG_ID_STATUSTEXT) {
-    return;
-  }
-  switch (message.msgid) {
+// =============================================================================
+// MAVLink Message Parser
+// =============================================================================
+void handleMavlink(const mavlink_message_t &msg) {
+  switch (msg.msgid) {
     case MAVLINK_MSG_ID_HEARTBEAT: {
-      mavlink_heartbeat_t heartbeat;
-      mavlink_msg_heartbeat_decode(&message, &heartbeat);
-      
-      // Strict filter REMOVED to allow any FC or firmware to connect
-      
-      if (fcSystemId != 0 && message.sysid != fcSystemId) return;
-      fcSystemId = message.sysid;
-      fcComponentId = message.compid;
-      fcBaseMode = heartbeat.base_mode;
-      fcCustomMode = heartbeat.custom_mode;
+      mavlink_heartbeat_t hb;
+      mavlink_msg_heartbeat_decode(&msg, &hb);
+      if (fcSystemId != 0 && msg.sysid != fcSystemId) return;
+
+      fcSystemId    = msg.sysid;
+      fcComponentId = msg.compid;
+      fcBaseMode    = hb.base_mode;
+      fcCustomMode  = hb.custom_mode;
       lastHeartbeatMs = millis();
-      heartbeatSequence++;
-      fcFailsafe = heartbeat.system_status == MAV_STATE_CRITICAL ||
-                   heartbeat.system_status == MAV_STATE_EMERGENCY ||
-                   heartbeat.system_status == MAV_STATE_FLIGHT_TERMINATION;
-      if (!telemetryRequested ||
-          (uint32_t)(millis() - lastTelemetryRequestMs) >= 10000)
-        requestTelemetry();
       break;
     }
+
     case MAVLINK_MSG_ID_LOCAL_POSITION_NED: {
-      mavlink_local_position_ned_t position;
-      mavlink_msg_local_position_ned_decode(&message, &position);
-      positionFinite = isfinite(position.x) && isfinite(position.y) &&
-        isfinite(position.z) && isfinite(position.vx) &&
-        isfinite(position.vy) && isfinite(position.vz);
-      if (!positionFinite) { lastPositionMs = 0; return; }
-      if (lastPositionMs && position.time_boot_ms == lastPositionBootMs) return;
-      lastPositionBootMs = position.time_boot_ms;
-      localX = position.x; localY = position.y; localZ = position.z;
-      velocityX = position.vx; velocityY = position.vy; velocityZ = position.vz;
-      lastPositionMs = millis();
-      observeOrbitPosition();
+      mavlink_local_position_ned_t pos;
+      mavlink_msg_local_position_ned_decode(&msg, &pos);
+      if (isfinite(pos.x) && isfinite(pos.y) && isfinite(pos.z) && isfinite(pos.vz)) {
+        localX = pos.x; localY = pos.y; localZ = pos.z;
+        velocityX = pos.vx; velocityY = pos.vy; velocityZ = pos.vz;
+        posTimeBootMs = pos.time_boot_ms;
+        lastPositionMs = millis();
+      }
       break;
     }
+
     case MAVLINK_MSG_ID_ATTITUDE: {
-      mavlink_attitude_t attitude;
-      mavlink_msg_attitude_decode(&message, &attitude);
-      if (!isfinite(attitude.roll) || !isfinite(attitude.pitch) ||
-          !isfinite(attitude.yaw)) { lastAttitudeMs = 0; return; }
-      if (lastAttitudeMs && attitude.time_boot_ms == lastAttitudeBootMs) return;
-      lastAttitudeBootMs = attitude.time_boot_ms;
-      rollRad = attitude.roll;
-      pitchRad = attitude.pitch;
-      actualYawRad = wrapAngle(attitude.yaw);
-      lastAttitudeMs = millis();
+      mavlink_attitude_t att;
+      mavlink_msg_attitude_decode(&msg, &att);
+      if (isfinite(att.roll) && isfinite(att.pitch) && isfinite(att.yaw)) {
+        rollRad = att.roll;
+        pitchRad = att.pitch;
+        yawRad = att.yaw;
+        lastAttitudeMs = millis();
+      }
       break;
     }
+
     case MAVLINK_MSG_ID_OPTICAL_FLOW: {
       mavlink_optical_flow_t flow;
-      mavlink_msg_optical_flow_decode(&message, &flow);
+      mavlink_msg_optical_flow_decode(&msg, &flow);
       flowQuality = flow.quality;
       lastFlowMs = millis();
       break;
     }
+
     case MAVLINK_MSG_ID_DISTANCE_SENSOR: {
-      mavlink_distance_sensor_t range;
-      mavlink_msg_distance_sensor_decode(&message, &range);
-      if (range.orientation != MAV_SENSOR_ROTATION_PITCH_270) return;
-      distanceCm = range.current_distance;
-      rangeMinCm = range.min_distance;
-      rangeMaxCm = range.max_distance;
-      lastRangeMs = millis();
-      break;
-    }
-    case MAVLINK_MSG_ID_RC_CHANNELS: {
-      mavlink_rc_channels_t channels;
-      mavlink_msg_rc_channels_decode(&message, &channels);
-      if (channels.chancount < MODE_SWITCH_CHANNEL) return;
-      storeRcChannels(channels);
-      lastRcMs = millis();
-      evaluateModeSwitchIntervention();
-      evaluateStickIntervention();
-      break;
-    }
-    case MAVLINK_MSG_ID_SYS_STATUS: {
-      mavlink_sys_status_t sys_status;
-      mavlink_msg_sys_status_decode(&message, &sys_status);
-      battery_voltage_v = sys_status.voltage_battery / 1000.0f;
-      break;
-    }
-    case MAVLINK_MSG_ID_VFR_HUD: {
-      mavlink_vfr_hud_t vfr;
-      mavlink_msg_vfr_hud_decode(&message, &vfr);
-      baroAlt = vfr.alt;
-      break;
-    }
-    case MAVLINK_MSG_ID_COMMAND_ACK: {
-      mavlink_command_ack_t ack;
-      mavlink_msg_command_ack_decode(&message, &ack);
-      if ((ack.target_system && ack.target_system != XIAO_SYSTEM_ID) ||
-          (ack.target_component && ack.target_component != XIAO_COMPONENT_ID)) return;
-      Serial.print("[ACK] command="); Serial.print(ack.command);
-      Serial.print(" result="); Serial.println(ack.result);
-      if (ack.command == MAV_CMD_DO_SET_MODE &&
-          ack.result != MAV_RESULT_ACCEPTED && ack.result != MAV_RESULT_IN_PROGRESS) {
-        if (circleState == CircleState::WAIT_GUIDED)
-          beginAltHoldReturn("GUIDED_REJECTED");
-        else if (circleState == CircleState::WAIT_ALT_HOLD)
-          Serial.println("[MODE] AltHold rejected; pilot select Stabilize");
+      mavlink_distance_sensor_t dist;
+      mavlink_msg_distance_sensor_decode(&msg, &dist);
+      if (dist.orientation == MAV_SENSOR_ROTATION_PITCH_270) {
+        distanceCm = dist.current_distance;
+        rangeTimeBootMs = dist.time_boot_ms;
+        lastRangeMs = millis();
       }
       break;
     }
-    case MAVLINK_MSG_ID_STATUSTEXT: {
-      mavlink_statustext_t statusText;
-      mavlink_msg_statustext_decode(&message, &statusText);
-      char text[51];
-      memcpy(text, statusText.text, 50);
-      text[50] = '\0';
-      Serial.print("[FC] "); Serial.println(text);
+
+    case MAVLINK_MSG_ID_RC_CHANNELS: {
+      mavlink_rc_channels_t rc;
+      mavlink_msg_rc_channels_decode(&msg, &rc);
+      rcPwm[0] = rc.chan1_raw;
+      rcPwm[1] = rc.chan2_raw;
+      rcPwm[2] = rc.chan3_raw;
+      rcPwm[3] = rc.chan4_raw;
+      rcPwm[5] = rc.chan6_raw;
+      lastRcMs = millis();
+
+      // Check transmitter physical switch (CH6)
+      if (rcPwm[5] >= SWITCH_TRIGGER_MIN_US && !switchArmed) {
+        switchArmed = true;
+        Serial.println("[RC_SWITCH] Triggered! Starting autonomous mission...");
+        triggerAutonomousMission();
+      } else if (rcPwm[5] <= SWITCH_RESET_MAX_US) {
+        switchArmed = false;
+      }
+
+      checkPilotIntervention();
       break;
     }
+
+    case MAVLINK_MSG_ID_SYS_STATUS: {
+      mavlink_sys_status_t sys;
+      mavlink_msg_sys_status_decode(&msg, &sys);
+      batteryVoltage = sys.voltage_battery / 1000.0f;
+      break;
+    }
+
+    default:
+      break;
   }
 }
 
-void printStatus()
-{
-  if (!Serial) return;
-  Serial.print("[STATUS] mode="); Serial.print(fcCustomMode);
-  Serial.print(" armed="); Serial.print(fcArmed() ? 1 : 0);
-  Serial.print(" rc6="); Serial.print(rcPwm[5]);
-  Serial.print(" range_cm="); Serial.print(distanceCm);
-  Serial.print(" quality="); Serial.print(flowQuality);
-  Serial.print(" state="); Serial.print((uint8_t)circleState);
-  Serial.print(" trigger="); Serial.print(triggerArmed ? "ready" : "locked");
-  Serial.print(" target_xy="); Serial.print(targetX, 2);
-  Serial.print(','); Serial.print(targetY, 2);
-  Serial.print(" actual_xy="); Serial.print(localX, 2);
-  Serial.print(','); Serial.print(localY, 2);
-  Serial.print(" orbit_deg="); Serial.println(actualOrbitAngle * 57.2957795f, 1);
+void setFlightParameter(const char *param_id, float param_val) {
+  if (fcSystemId == 0) return;
+  mavlink_message_t msg;
+  char id_buf[17] = {0};
+  strncpy(id_buf, param_id, 16);
+  mavlink_msg_param_set_pack(
+    XIAO_SYS_ID, XIAO_COMP_ID, &msg,
+    fcSystemId, fcComponentId,
+    id_buf,
+    param_val,
+    MAV_PARAM_TYPE_REAL32
+  );
+  sendMavlink(msg);
+  Serial.print("[PARAM_SET] "); Serial.print(param_id);
+  Serial.print(" = "); Serial.println(param_val, 3);
 }
 
-void setup()
-{
+// =============================================================================
+// BLE & Serial Command Dispatcher
+// =============================================================================
+void dispatchCommand(String cmd) {
+  cmd.trim();
+  String upperCmd = cmd;
+  upperCmd.toUpperCase();
+
+  if (upperCmd.startsWith("TGT ")) {
+    // High-rate Trajectory Setpoint: TGT <X> <Y> <Z> <Vx> <Vy> <Vz> <Yaw>
+    // Format: TGT 0.35 0.00 -0.75 0.00 0.15 0.00 0.00
+    int idx[6];
+    idx[0] = cmd.indexOf(' ', 4);
+    for (int i = 1; i < 6; i++) {
+      idx[i] = cmd.indexOf(' ', idx[i-1] + 1);
+    }
+    if (idx[0] > 0 && idx[5] > 0) {
+      tgtPosX_ned = cmd.substring(4, idx[0]).toFloat();
+      tgtPosY_ned = cmd.substring(idx[0] + 1, idx[1]).toFloat();
+      tgtPosZ_ned = cmd.substring(idx[1] + 1, idx[2]).toFloat();
+      tgtVx_ned   = cmd.substring(idx[2] + 1, idx[3]).toFloat();
+      tgtVy_ned   = cmd.substring(idx[3] + 1, idx[4]).toFloat();
+      tgtVz_ned   = cmd.substring(idx[4] + 1, idx[5]).toFloat();
+      tgtYaw_rad  = cmd.substring(idx[5] + 1).toFloat();
+      lastTgtReceivedMs = millis();
+    }
+    return; // Don't print spammy TGT to serial
+  }
+
+  Serial.print("[COMMAND] Received: ");
+  Serial.println(cmd);
+
+  if (upperCmd == "START" || upperCmd == "TAKEOFF" || upperCmd == "T") {
+    triggerAutonomousMission();
+  } else if (upperCmd == "LAND" || upperCmd == "LND" || upperCmd == "L") {
+    commandImmediateLanding("COMMANDED_VIA_GCS");
+  } else if (upperCmd == "ABORT" || upperCmd == "STOP" || upperCmd == "A") {
+    abortToManual("COMMANDED_VIA_GCS");
+  } else if (upperCmd == "ALT" || upperCmd == "ALTHOLD") {
+    setFlightMode(COPTER_MODE_ALT_HOLD);
+  } else if (upperCmd == "LOI" || upperCmd == "LOITER") {
+    setFlightMode(COPTER_MODE_LOITER);
+    if (currentPhase == FlightPhase::GUIDED_TRAJECTORY) {
+      setPhase(FlightPhase::LOITER_HOVER, "GCS_COMMANDED_LOITER");
+    }
+  } else if (upperCmd == "GUI" || upperCmd == "GUIDED") {
+    setFlightMode(COPTER_MODE_GUIDED);
+    if (currentPhase == FlightPhase::LOITER_HOVER) {
+      setPhase(FlightPhase::GUIDED_TRAJECTORY, "GCS_COMMANDED_GUIDED");
+    }
+  } else if (upperCmd == "STB" || upperCmd == "STABILIZE") {
+    setFlightMode(COPTER_MODE_STABILIZE);
+  } else if (upperCmd.startsWith("SET_PARAM ") || upperCmd.startsWith("GAIN ")) {
+    // Format: SET_PARAM <PARAM_NAME> <FLOAT_VALUE>
+    int firstSpace = cmd.indexOf(' ');
+    int secondSpace = cmd.indexOf(' ', firstSpace + 1);
+    if (firstSpace > 0 && secondSpace > firstSpace) {
+      String pName = cmd.substring(firstSpace + 1, secondSpace);
+      pName.trim();
+      float pVal = cmd.substring(secondSpace + 1).toFloat();
+      setFlightParameter(pName.c_str(), pVal);
+    }
+  } else if (upperCmd.startsWith("LED ")) {
+    // Format: LED <R> <G> <B>
+    int s1 = cmd.indexOf(' ');
+    int s2 = cmd.indexOf(' ', s1 + 1);
+    int s3 = cmd.indexOf(' ', s2 + 1);
+    if (s1 > 0 && s2 > s1 && s3 > s2) {
+      uint8_t r = (uint8_t)cmd.substring(s1 + 1, s2).toInt();
+      uint8_t g = (uint8_t)cmd.substring(s2 + 1, s3).toInt();
+      uint8_t b = (uint8_t)cmd.substring(s3 + 1).toInt();
+      statusLed.setPixelColor(0, statusLed.Color(r, g, b));
+      statusLed.show();
+      Serial.print("[LED] Set RGB: "); Serial.print(r); Serial.print(","); Serial.print(g); Serial.print(","); Serial.println(b);
+    }
+  } else if (upperCmd == "STATUS" || upperCmd == "?") {
+    Serial.println("\n--- NTM DRONE AUTO TAKE-OFF/LANDING STATUS ---");
+    Serial.print("Phase: "); Serial.println((uint8_t)currentPhase);
+    Serial.print("Armed: "); Serial.println(isArmed() ? "YES" : "NO");
+    Serial.print("Mode: "); Serial.println(fcCustomMode);
+    Serial.print("Alt: "); Serial.print(getAltitudeM(), 2); Serial.println(" m");
+    Serial.print("LiDAR: "); Serial.print(distanceCm); Serial.println(" cm");
+    Serial.print("FlowQual: "); Serial.println(flowQuality);
+    Serial.print("Tilt: "); Serial.print(getTiltDeg(), 1); Serial.println(" deg");
+    Serial.print("Battery: "); Serial.print(batteryVoltage, 2); Serial.println(" V");
+    Serial.print("Pre-arm: "); Serial.println(rejectReason);
+    Serial.println("----------------------------------------------\n");
+  }
+}
+
+// =============================================================================
+// Setup & Loop
+// =============================================================================
+void setup() {
   Serial.begin(USB_BAUD_RATE);
+  Serial1.begin(FC_BAUD_RATE);
+
   statusLed.begin();
   statusLed.setBrightness(STATUS_LED_BRIGHTNESS);
   statusLed.clear();
   statusLed.show();
-  updateLed();
+  updateStatusLed();
 
+  // Initialize BLE
   if (!BLE.begin()) {
-    Serial.println("BLE start failed!");
+    Serial.println("[ERROR] BLE initialization failed!");
   } else {
     BLE.setLocalName("Drone_XIAO_1");
     BLE.setAdvertisedService(uartService);
@@ -1128,89 +889,92 @@ void setup()
     uartService.addCharacteristic(rxChar);
     BLE.addService(uartService);
     BLE.advertise();
-    Serial.println("BLE Started!");
+    Serial.println("[BLE] Started advertising as 'Drone_XIAO_1'");
   }
 
-  const uint32_t usbWaitStartedMs = millis();
-  while (!Serial && (uint32_t)(millis() - usbWaitStartedMs) < 3000) {}
-  Serial1.begin(FC_BAUD_RATE);
+  uint32_t startWait = millis();
+  while (!Serial && (millis() - startWait) < 2500) {}
 
-  Serial.println();
-  Serial.println("XIAO regulation horizontal-circle practice v1 started.");
-  Serial.println("Separate from judging-video yaw demo. PC/BLE not required in flight.");
-#if ENABLE_CIRCLE_FLIGHT == 0
-  Serial.println("SAFE DEFAULT: ENABLE_CIRCLE_FLIGHT=0; armed flight is disabled.");
-#else
-  Serial.println("WARNING: ENABLE_CIRCLE_FLIGHT=1; real circle flight is enabled.");
-#endif
-  Serial.println("Switch: Stabilize / AltHold / AltHold-trigger. Radius 1.70m, lap 12s.");
-  Serial.println("Manual takeoff -> stable AltHold -> lower switch -> Guided circle -> AltHold.");
-  Serial.println("Stick >=100us for 100ms -> red LED and AltHold request.");
-  Serial.println("No automatic ARM/TAKEOFF/LAND and no motor commands.");
+  Serial.println("\n=======================================================");
+  Serial.println(" XIAO Autonomous Trajectory & Safety Supervisor (v2.1)");
+  Serial.println(" Real-time Trajectory Support: Guided NED Stream + Auto-Loiter Fallback");
+  Serial.println(" Safe Touchdown: Instant DISARM on LiDAR <= 6.5 cm");
+  Serial.println("=======================================================\n");
 }
 
-void loop()
-{
+void loop() {
   BLE.poll();
 
+  // 1. Process BLE incoming commands
   if (rxChar.written()) {
     String cmd = rxChar.value();
-    Serial.print("[BLE_CMD] "); Serial.println(cmd);
-    if (cmd == "CIRCLE") {
-      if (fcArmed()) startFlightCircle(); else startBenchCircle();
+    dispatchCommand(cmd);
+  }
+
+  // 2. Process USB Serial incoming commands (Serial Monitor)
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == 't' || c == 'T') dispatchCommand("START");
+    else if (c == 'l' || c == 'L') dispatchCommand("LAND");
+    else if (c == 'a' || c == 'A') dispatchCommand("ABORT");
+    else if (c == '?') dispatchCommand("STATUS");
+  }
+
+  // 3. Process MAVLink stream from Flight Controller (Serial1)
+  for (uint16_t b = 0; b < 512 && Serial1.available() > 0; b++) {
+    uint8_t byteIn = Serial1.read();
+    if (mavlink_parse_char(MAVLINK_COMM_0, byteIn, &mavMessage, &mavStatus)) {
+      handleMavlink(mavMessage);
     }
   }
 
-  // 10Hz BLE Telemetry TX
+  // 4. Send Companion Heartbeat at 1 Hz & Request Data Streams
+  static uint32_t lastHbMs = 0;
+  if (millis() - lastHbMs >= 1000) {
+    lastHbMs = millis();
+    sendHeartbeat();
+    if (fcSystemId != 0 && (millis() - lastPositionMs >= 3000)) {
+      requestDataStreams();
+    }
+  }
+
+  // 5. Update Autonomous State Machine
+  updateFlightStateMachine();
+
+  // 6. Update Status NeoPixel
+  updateStatusLed();
+
+  // 7. Stream Telemetry via BLE at 10 Hz (Compatible with drone_gcs_flight_check.py)
   if (millis() - lastBleSendMs >= 100) {
     lastBleSendMs = millis();
     BLEDevice central = BLE.central();
     if (central && central.connected()) {
       String modeStr = "UNKNOWN";
       if (fcCustomMode == COPTER_MODE_STABILIZE) modeStr = "STB";
-      else if (fcCustomMode == COPTER_MODE_ALT_HOLD) modeStr = "ALT";
-      else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
-      else if (fcCustomMode == COPTER_MODE_FLOWHOLD) modeStr = "FLW";
-      else if (fcCustomMode == COPTER_MODE_GUIDED) modeStr = "GUI";
-      
-      // timeMs, rollRad, pitchRad, yawRad, X, Y, Alt, state, armed, mode, failsafe, flowQual, rejectReason
-      String out = String(millis()) + "," +
-                   String(rollRad, 2) + "," + 
-                   String(pitchRad, 2) + "," + 
-                   String(actualYawRad, 2) + "," + 
-                   String(localX, 2) + "," + 
-                   String(localY, 2) + "," + 
-                   String(-localZ, 2) + "," + 
-                   String((uint8_t)circleState) + "," +
-                   String(fcArmed() ? 1 : 0) + "," +
-                   modeStr + "," +
-                   String(fcFailsafe ? 1 : 0) + "," +
-                   String(flowQuality) + "," +
-                   rejectReason;
-      txChar.writeValue(out);
+      else if (fcCustomMode == COPTER_MODE_ALT_HOLD)  modeStr = "ALT";
+      else if (fcCustomMode == COPTER_MODE_LOITER)    modeStr = "LOI";
+      else if (fcCustomMode == COPTER_MODE_GUIDED)    modeStr = "GUI";
+      else if (fcCustomMode == COPTER_MODE_LAND)      modeStr = "LND";
+      else if (fcCustomMode == COPTER_MODE_FLOWHOLD)  modeStr = "FLW";
+
+      // CSV Packet format:
+      // timeMs, rollRad, pitchRad, yawRad, localX, localY, altitudeM, statePhase, isArmed, modeStr, failsafe, flowQuality, rejectReason
+      String telemPacket = 
+        String(millis()) + "," +
+        String(rollRad, 2) + "," +
+        String(pitchRad, 2) + "," +
+        String(yawRad, 2) + "," +
+        String(localX, 2) + "," +
+        String(localY, 2) + "," +
+        String(getAltitudeM(), 2) + "," +
+        String((uint8_t)currentPhase) + "," +
+        String(isArmed() ? 1 : 0) + "," +
+        modeStr + "," +
+        String(fcFailsafe ? 1 : 0) + "," +
+        String(flowQuality) + "," +
+        rejectReason;
+
+      txChar.writeValue(telemPacket);
     }
   }
-
-  for (uint16_t bytes = 0; bytes < 512 && Serial1.available() > 0; bytes++) {
-    const uint8_t value = Serial1.read();
-    if (mavlink_parse_char(MAVLINK_COMM_0, value, &mavMessage, &mavStatus))
-      handleMavlink(mavMessage);
-  }
-
-  static uint32_t lastCompanionHeartbeatMs = 0;
-  if ((uint32_t)(millis() - lastCompanionHeartbeatMs) >= 1000) {
-    lastCompanionHeartbeatMs = millis();
-    sendCompanionHeartbeat();
-  }
-  static uint32_t lastStatusMs = 0;
-  if ((uint32_t)(millis() - lastStatusMs) >= 1000) {
-    lastStatusMs = millis();
-    printStatus();
-  }
-
-  updateModeSwitchTrigger();
-  evaluateModeSwitchIntervention();
-  checkSafety();
-  updateCircle();
-  updateLed();
 }

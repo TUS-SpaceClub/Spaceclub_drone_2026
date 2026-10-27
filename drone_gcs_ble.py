@@ -28,7 +28,7 @@ class ModernDroneGCS(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("DRONE_CONTROL")
-        self.geometry("1400x1000")
+        self.geometry("1200x720")
         
         # --- Drone Telemetry State ---
         self.pitch = 0.0
@@ -127,77 +127,101 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_radar = ctk.CTkLabel(self.left_panel, text="RADAR / RELATIVE POSITION", font=ctk.CTkFont(size=18, weight="bold"))
         self.lbl_radar.pack(pady=(10,0))
         
-        self.radar_canvas = tk.Canvas(self.left_panel, width=750, height=750, bg="#1a1a1a", highlightthickness=0)
-        self.radar_canvas.pack(pady=10, expand=True)
+        self.radar_canvas = tk.Canvas(self.left_panel, width=520, height=520, bg="#1a1a1a", highlightthickness=0)
+        self.radar_canvas.pack(pady=5, expand=True)
         # Dummy drone dot (will be replaced by polygon on update)
         self.drone_dot = self.radar_canvas.create_oval(0, 0, 0, 0, fill="#00FF00")
         
         self.btn_mission_start = ctk.CTkButton(self.left_panel, text="MISSION START", fg_color="#27AE60", hover_color="#1E8449", command=self.toggle_mission)
-        self.btn_mission_start.pack(pady=(10, 5), padx=20, fill="x")
+        self.btn_mission_start.pack(pady=(5, 2), padx=20, fill="x")
 
-        self.lbl_mission_timer = ctk.CTkLabel(self.left_panel, text="00:00.0", font=ctk.CTkFont(size=32, weight="bold"), text_color="#F1C40F")
-        self.lbl_mission_timer.pack(pady=(0, 10))
+        self.lbl_mission_timer = ctk.CTkLabel(self.left_panel, text="00:00.0", font=ctk.CTkFont(size=26, weight="bold"), text_color="#F1C40F")
+        self.lbl_mission_timer.pack(pady=(0, 5))
         
     def _setup_right_panel_hud(self):
         """Setup the top half of the right panel containing HUD and Altitude metrics."""
-        self.right_panel = ctk.CTkFrame(self)
-        self.right_panel.grid(row=1, column=1, padx=20, pady=20, sticky="nsew")
+        self.right_panel = ctk.CTkScrollableFrame(self, label_text="TELEMETRY & CONTROLS")
+        self.right_panel.grid(row=1, column=1, padx=15, pady=10, sticky="nsew")
         
         # HUD & Altitude Frame
         self.hud_frame = ctk.CTkFrame(self.right_panel, fg_color="transparent")
-        self.hud_frame.pack(pady=10, fill="x")
+        self.hud_frame.pack(pady=5, fill="x")
         
         # HUD Canvas
-        self.hud_canvas = tk.Canvas(self.hud_frame, width=250, height=250, bg="#2980B9", highlightthickness=2, highlightbackground="#34495E")
-        self.hud_canvas.pack(side="left", padx=10)
+        self.hud_canvas = tk.Canvas(self.hud_frame, width=200, height=200, bg="#2980B9", highlightthickness=2, highlightbackground="#34495E")
+        self.hud_canvas.pack(side="left", padx=5)
         
         # Altitude & Hz Text Display
         self.data_frame = ctk.CTkFrame(self.hud_frame, fg_color="transparent")
-        self.data_frame.pack(side="left", padx=10, fill="y", expand=True)
+        self.data_frame.pack(side="left", padx=5, fill="y", expand=True)
         
-        self.lbl_alt_title = ctk.CTkLabel(self.data_frame, text="ALTITUDE", font=ctk.CTkFont(size=14))
-        self.lbl_alt_title.pack(pady=(30,0))
+        self.lbl_alt_title = ctk.CTkLabel(self.data_frame, text="ALTITUDE", font=ctk.CTkFont(size=12))
+        self.lbl_alt_title.pack(pady=(5,0))
         
-        self.lbl_altitude = ctk.CTkLabel(self.data_frame, text="0.00 m", text_color="#00FFFF", font=ctk.CTkFont(size=36, weight="bold"))
-        self.lbl_altitude.pack(pady=5)
+        self.lbl_altitude = ctk.CTkLabel(self.data_frame, text="0.00 m", text_color="#00FFFF", font=ctk.CTkFont(size=28, weight="bold"))
+        self.lbl_altitude.pack(pady=2)
         
-        self.lbl_freq = ctk.CTkLabel(self.data_frame, text="RATE: 0.0 Hz", text_color="#00FF00", font=ctk.CTkFont(size=14))
-        self.lbl_freq.pack(pady=(10, 0))
+        self.lbl_freq = ctk.CTkLabel(self.data_frame, text="RATE: 0.0 Hz", text_color="#00FF00", font=ctk.CTkFont(size=12))
+        self.lbl_freq.pack(pady=1)
         
-        self.lbl_armed = ctk.CTkLabel(self.data_frame, text="ARMED: NO", font=ctk.CTkFont(size=14))
-        self.lbl_armed.pack(pady=2)
+        self.lbl_armed = ctk.CTkLabel(self.data_frame, text="ARMED: NO", font=ctk.CTkFont(size=12))
+        self.lbl_armed.pack(pady=1)
         
-        self.lbl_mode = ctk.CTkLabel(self.data_frame, text="MODE: UNKNOWN", font=ctk.CTkFont(size=14))
-        self.lbl_mode.pack(pady=2)
-        
-        self.lbl_failsafe = ctk.CTkLabel(self.data_frame, text="FAILSAFE: OK", font=ctk.CTkFont(size=14))
-        self.lbl_failsafe.pack(pady=2)
-        
-        self.lbl_flow = ctk.CTkLabel(self.data_frame, text="FLOW QUAL: 0", font=ctk.CTkFont(size=14))
-        self.lbl_flow.pack(pady=2)
+        self.lbl_mode = ctk.CTkLabel(self.data_frame, text="MODE: UNKNOWN", font=ctk.CTkFont(size=13, weight="bold"))
+        self.lbl_mode.pack(pady=1)
 
-        self.lbl_reject = ctk.CTkLabel(self.right_panel, text="REJECT REASON: NONE", text_color="#FF9900", font=ctk.CTkFont(size=14, weight="bold"))
-        self.lbl_reject.pack(pady=(5, 10))
+        self.lbl_state = ctk.CTkLabel(self.data_frame, text="STATE: STANDBY", text_color="#3498DB", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lbl_state.pack(pady=1)
+        
+        self.lbl_failsafe = ctk.CTkLabel(self.data_frame, text="FAILSAFE: OK", font=ctk.CTkFont(size=12))
+        self.lbl_failsafe.pack(pady=1)
+        
+        self.lbl_flow = ctk.CTkLabel(self.data_frame, text="FLOW QUAL: 0", font=ctk.CTkFont(size=12))
+        self.lbl_flow.pack(pady=1)
+
+        self.lbl_reject = ctk.CTkLabel(self.right_panel, text="REJECT REASON: NONE", text_color="#FF9900", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lbl_reject.pack(pady=(2, 6))
 
     def _setup_right_panel_controls(self):
         """Setup the bottom half of the right panel containing Buttons and Terminal."""
-        self.lbl_cmd = ctk.CTkLabel(self.right_panel, text="AUTONOMOUS COMMANDS", font=ctk.CTkFont(size=14, weight="bold"))
-        self.lbl_cmd.pack(pady=(20,10))
+        self.lbl_cmd = ctk.CTkLabel(self.right_panel, text="FLIGHT & MISSION CONTROLS", font=ctk.CTkFont(size=14, weight="bold"))
+        self.lbl_cmd.pack(pady=(10,5))
         
-        self.btn_circle = ctk.CTkButton(self.right_panel, text="START CIRCLE", fg_color="#E67E22", hover_color="#D35400", command=lambda: self.send_auto_command("CIRCLE", self.btn_circle))
-        self.btn_circle.pack(pady=5, padx=20, fill="x")
+        # Flight Mode & Intervention Buttons (Side by Side in a subframe)
+        self.mode_btn_frame = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.mode_btn_frame.pack(fill="x", padx=10, pady=4)
+        self.mode_btn_frame.grid_columnconfigure(0, weight=1)
+        self.mode_btn_frame.grid_columnconfigure(1, weight=1)
+
+        self.btn_loiter = ctk.CTkButton(self.mode_btn_frame, text="LOITER (5)", fg_color="#27AE60", hover_color="#1E8449", height=38, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("LOITER", self.btn_loiter))
+        self.btn_loiter.grid(row=0, column=0, padx=4, sticky="ew")
+
+        self.btn_althold = ctk.CTkButton(self.mode_btn_frame, text="ALTHOLD (2)", fg_color="#2980B9", hover_color="#1F618D", height=38, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("ALTHOLD", self.btn_althold))
+        self.btn_althold.grid(row=0, column=1, padx=4, sticky="ew")
+
+        # Emergency & Auto Mission Buttons
+        self.safety_btn_frame = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.safety_btn_frame.pack(fill="x", padx=10, pady=4)
+        self.safety_btn_frame.grid_columnconfigure(0, weight=1)
+        self.safety_btn_frame.grid_columnconfigure(1, weight=1)
+
+        self.btn_abort = ctk.CTkButton(self.safety_btn_frame, text="⚠ ABORT (手動奪還)", fg_color="#C0392B", hover_color="#922B21", height=38, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("ABORT", self.btn_abort))
+        self.btn_abort.grid(row=0, column=0, padx=4, sticky="ew")
+
+        self.btn_land = ctk.CTkButton(self.safety_btn_frame, text="LAND (自動着陸)", fg_color="#D35400", hover_color="#A04000", height=38, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("LAND", self.btn_land))
+        self.btn_land.grid(row=0, column=1, padx=4, sticky="ew")
+
+        self.btn_test_mission = ctk.CTkButton(self.right_panel, text="START TAKEOFF TEST MISSION", fg_color="#8E44AD", hover_color="#732D91", height=34, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("START", self.btn_test_mission))
+        self.btn_test_mission.pack(pady=4, padx=10, fill="x")
         
-        self.btn_fig8 = ctk.CTkButton(self.right_panel, text="START FIGURE8", fg_color="#8E44AD", hover_color="#732D91", command=lambda: self.send_auto_command("FIGURE8", self.btn_fig8))
-        self.btn_fig8.pack(pady=5, padx=20, fill="x")
+        self.cmd_entry = ctk.CTkEntry(self.right_panel, placeholder_text="Manual Command string (e.g. FLOW, ALT, STB)...")
+        self.cmd_entry.pack(pady=(8,3), padx=10, fill="x")
         
-        self.cmd_entry = ctk.CTkEntry(self.right_panel, placeholder_text="Manual Command string...")
-        self.cmd_entry.pack(pady=(20,5), padx=20, fill="x")
+        self.btn_send = ctk.CTkButton(self.right_panel, text="SEND COMMAND", height=28, command=self.send_manual_command)
+        self.btn_send.pack(pady=2, padx=10, fill="x")
         
-        self.btn_send = ctk.CTkButton(self.right_panel, text="SEND MANUAL", command=self.send_manual_command)
-        self.btn_send.pack(pady=5, padx=20, fill="x")
-        
-        self.log_box = ctk.CTkTextbox(self.right_panel, height=80)
-        self.log_box.pack(pady=10, padx=20, fill="both", expand=True)
+        self.log_box = ctk.CTkTextbox(self.right_panel, height=90)
+        self.log_box.pack(pady=6, padx=10, fill="x")
         self.log_msg("GCS Initialized. Press Connect BLE.")
 
     # =================================================
@@ -379,7 +403,29 @@ class ModernDroneGCS(ctk.CTk):
         self.lbl_altitude.configure(text=f"{self.altitude:.2f} m")
         self.lbl_freq.configure(text=f"RATE: {self.telemetry_hz:.1f} Hz")
         self.lbl_armed.configure(text=f"ARMED: {'YES' if self.is_armed else 'NO'}", text_color="#00FF00" if self.is_armed else "#FF0000")
-        self.lbl_mode.configure(text=f"MODE: {self.flight_mode}", text_color="#00FFFF" if self.flight_mode == "ALT" else "#FFFFFF")
+        mode_color = "#FFFFFF"
+        if self.flight_mode in ["FLW", "LOI"]:
+            mode_color = "#00FF7F"  # Spring green for FlowHold / Loiter
+        elif self.flight_mode == "ALT":
+            mode_color = "#00FFFF"  # Cyan for AltHold
+        elif self.flight_mode == "LND":
+            mode_color = "#F39C12"  # Amber for Land
+        elif self.flight_mode == "GUI":
+            mode_color = "#E67E22"  # Orange for Guided
+        self.lbl_mode.configure(text=f"MODE: {self.flight_mode}", text_color=mode_color)
+
+        # State mapping
+        STATE_NAMES = {
+            0: ("STANDBY", "#3498DB"),
+            1: ("CLIMBING", "#E67E22"),
+            2: ("LOITER_HOVER", "#00FF7F"),
+            3: ("DESCENT", "#F1C40F"),
+            4: ("TOUCHDOWN", "#1ABC9C"),
+            5: ("MANUAL_OVERRIDE", "#E74C3C")
+        }
+        st_name, st_col = STATE_NAMES.get(self.drone_state, (f"STATE_{self.drone_state}", "#FFFFFF"))
+        self.lbl_state.configure(text=f"STATE: {st_name}", text_color=st_col)
+
         self.lbl_failsafe.configure(text=f"FAILSAFE: {'TRIGGERED' if self.failsafe else 'OK'}", text_color="#FF0000" if self.failsafe else "#00FF00")
         self.lbl_flow.configure(text=f"FLOW QUAL: {self.flow_qual}", text_color="#00FF00" if self.flow_qual >= 35 else "#FF0000")
         self.lbl_reject.configure(text=f"REJECT REASON: {self.reject_reason}")
