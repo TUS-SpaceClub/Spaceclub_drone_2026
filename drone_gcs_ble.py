@@ -5,9 +5,17 @@ import threading
 import asyncio
 import time
 import os
+import sys
 import csv
 import datetime
 from bleak import BleakClient, BleakScanner
+
+# Local trajectory generator for individual maneuvers
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import trajectory_generator as tg
+except ImportError:
+    tg = None
 
 # =====================================================
 # BLE Configuration Settings
@@ -83,6 +91,10 @@ class ModernDroneGCS(ctk.CTk):
         self.ble_loop = asyncio.new_event_loop()
         self.ble_thread = None
         self.is_connected = False
+
+        # --- Trajectory Streaming State ---
+        self.active_trajectory_task = None
+        self.is_trajectory_streaming = False
         
         # Initialize UI Components
         self._setup_layout()
@@ -213,6 +225,54 @@ class ModernDroneGCS(ctk.CTk):
 
         self.btn_test_mission = ctk.CTkButton(self.right_panel, text="START TAKEOFF TEST MISSION", fg_color="#8E44AD", hover_color="#732D91", height=34, font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.send_auto_command("START", self.btn_test_mission))
         self.btn_test_mission.pack(pady=4, padx=10, fill="x")
+
+        # --- Individual Flight Maneuver Verification Buttons ---
+        self.lbl_maneuvers = ctk.CTkLabel(self.right_panel, text="INDIVIDUAL MANEUVER VERIFICATION (実機演目検証)", font=ctk.CTkFont(size=13, weight="bold"), text_color="#3498DB")
+        self.lbl_maneuvers.pack(pady=(12, 4))
+
+        self.maneuver_frame1 = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.maneuver_frame1.pack(fill="x", padx=10, pady=2)
+        self.maneuver_frame1.grid_columnconfigure(0, weight=1)
+        self.maneuver_frame1.grid_columnconfigure(1, weight=1)
+
+        self.btn_m_hover = ctk.CTkButton(self.maneuver_frame1, text="1. ホバリング (Hover 3s)", fg_color="#16A085", hover_color="#117A65", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("hover", 3.0, self.btn_m_hover))
+        self.btn_m_hover.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+
+        self.btn_m_step1 = ctk.CTkButton(self.maneuver_frame1, text="2. 50cm往復 (Step1 50cm)", fg_color="#16A085", hover_color="#117A65", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("step1_50cm", 10.0, self.btn_m_step1))
+        self.btn_m_step1.grid(row=0, column=1, padx=3, pady=2, sticky="ew")
+
+        self.maneuver_frame2 = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.maneuver_frame2.pack(fill="x", padx=10, pady=2)
+        self.maneuver_frame2.grid_columnconfigure(0, weight=1)
+        self.maneuver_frame2.grid_columnconfigure(1, weight=1)
+
+        self.btn_m_hcircle = ctk.CTkButton(self.maneuver_frame2, text="3. 水平円旋回 (Horiz Circle)", fg_color="#2980B9", hover_color="#1F618D", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("hcircle", 12.0, self.btn_m_hcircle))
+        self.btn_m_hcircle.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+
+        self.btn_m_vcircle = ctk.CTkButton(self.maneuver_frame2, text="4. 垂直円旋回 (Vert Circle)", fg_color="#2980B9", hover_color="#1F618D", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("vcircle", 12.0, self.btn_m_vcircle))
+        self.btn_m_vcircle.grid(row=0, column=1, padx=3, pady=2, sticky="ew")
+
+        self.maneuver_frame3 = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.maneuver_frame3.pack(fill="x", padx=10, pady=2)
+        self.maneuver_frame3.grid_columnconfigure(0, weight=1)
+        self.maneuver_frame3.grid_columnconfigure(1, weight=1)
+
+        self.btn_m_spiral = ctk.CTkButton(self.maneuver_frame3, text="5. 上昇旋回 (Spiral +0.5m)", fg_color="#8E44AD", hover_color="#732D91", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("spiral", 14.0, self.btn_m_spiral))
+        self.btn_m_spiral.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+
+        self.btn_m_fig8 = ctk.CTkButton(self.maneuver_frame3, text="6. 水平8の字 (Figure-8)", fg_color="#8E44AD", hover_color="#732D91", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("figure8", 16.0, self.btn_m_fig8))
+        self.btn_m_fig8.grid(row=0, column=1, padx=3, pady=2, sticky="ew")
+
+        self.maneuver_frame4 = ctk.CTkFrame(self.right_panel, fg_color="transparent")
+        self.maneuver_frame4.pack(fill="x", padx=10, pady=2)
+        self.maneuver_frame4.grid_columnconfigure(0, weight=1)
+        self.maneuver_frame4.grid_columnconfigure(1, weight=1)
+
+        self.btn_m_diamond = ctk.CTkButton(self.maneuver_frame4, text="7. ダイヤモンド (Diamond)", fg_color="#D35400", hover_color="#BA4A00", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=lambda: self.start_maneuver_verification("diamond", 14.0, self.btn_m_diamond))
+        self.btn_m_diamond.grid(row=0, column=0, padx=3, pady=2, sticky="ew")
+
+        self.btn_m_stop = ctk.CTkButton(self.maneuver_frame4, text="⏹ STOP MANEUVER (LOITER)", fg_color="#C0392B", hover_color="#922B21", height=32, font=ctk.CTkFont(size=11, weight="bold"), command=self.stop_maneuver_trajectory)
+        self.btn_m_stop.grid(row=0, column=1, padx=3, pady=2, sticky="ew")
         
         self.cmd_entry = ctk.CTkEntry(self.right_panel, placeholder_text="Manual Command string (e.g. FLOW, ALT, STB)...")
         self.cmd_entry.pack(pady=(8,3), padx=10, fill="x")
@@ -597,6 +657,97 @@ class ModernDroneGCS(ctk.CTk):
         if cmd:
             self.send_ble_command(cmd)
             self.cmd_entry.delete(0, tk.END)
+
+    # =================================================
+    # Individual Maneuver Verification & Streaming
+    # =================================================
+
+    def start_maneuver_verification(self, motion_type, duration, button_widget):
+        """Dispatches an individual flight maneuver and streams C1 continuous setpoints."""
+        if not self.is_connected:
+            self.log_msg(f"[ERROR] Cannot start {motion_type}: BLE is not connected!")
+            return
+
+        if tg is None:
+            self.log_msg("[ERROR] trajectory_generator module not available!")
+            return
+
+        # Notify XIAO of commanded maneuver
+        cmd_notify = f"CMD:{motion_type.upper()}"
+        self.send_ble_command(cmd_notify)
+        self.log_msg(f"Starting Maneuver: {motion_type.upper()} ({duration:.1f}s)...")
+
+        # Provide button feedback
+        original_color = button_widget.cget("fg_color")
+        original_text = button_widget.cget("text")
+        button_widget.configure(fg_color="#F39C12", text=f"RUNNING {motion_type.upper()}...")
+
+        # If a trajectory is already streaming, cancel it first
+        self.stop_maneuver_trajectory(silent=True)
+
+        # Launch async trajectory streaming task
+        self.is_trajectory_streaming = True
+        self.active_trajectory_task = asyncio.run_coroutine_threadsafe(
+            self._async_stream_maneuver(motion_type, duration, button_widget, original_color, original_text),
+            self.ble_loop
+        )
+
+    async def _async_stream_maneuver(self, motion_type, duration, button_widget, orig_color, orig_text):
+        """Streams TGT setpoints at 10Hz over BLE GATT characteristic."""
+        hz = 10
+        dt = 1.0 / hz
+        start_t = time.time()
+        anchor_x = self.pos_x
+        anchor_y = self.pos_y
+        target_alt = self.altitude if self.altitude > 0.3 else 0.75
+
+        try:
+            while self.is_trajectory_streaming:
+                elapsed = time.time() - start_t
+                if elapsed >= duration:
+                    break
+
+                # Compute instantaneous setpoint
+                sp = tg.get_maneuver_setpoint(
+                    motion_type=motion_type,
+                    elapsed_sec=elapsed,
+                    duration=duration,
+                    radius=0.45,
+                    target_alt=target_alt,
+                    anchor_x=anchor_x,
+                    anchor_y=anchor_y
+                )
+
+                tgt_line = tg.format_tgt_command(sp)
+                if self.is_connected and self.ble_client:
+                    await self.ble_client.write_gatt_char(UART_RX_CHAR_UUID, tgt_line.encode('utf-8'))
+
+                await asyncio.sleep(dt)
+
+            # Hold stationary setpoint at anchor upon trajectory completion
+            if self.is_connected and self.ble_client:
+                hold_sp = tg.get_maneuver_setpoint("hover", 0.0, anchor_x=anchor_x, anchor_y=anchor_y, target_alt=target_alt)
+                await self.ble_client.write_gatt_char(UART_RX_CHAR_UUID, tg.format_tgt_command(hold_sp).encode('utf-8'))
+
+            self.after(0, lambda: self.log_msg(f"[MANEUVER COMPLETE] {motion_type.upper()} finished!"))
+        except asyncio.CancelledError:
+            self.after(0, lambda: self.log_msg(f"[MANEUVER STOPPED] {motion_type.upper()} cancelled by user."))
+        except Exception as e:
+            self.after(0, lambda: self.log_msg(f"[ERROR in Stream] {e}"))
+        finally:
+            self.is_trajectory_streaming = False
+            self.after(0, lambda: button_widget.configure(fg_color=orig_color, text=orig_text))
+
+    def stop_maneuver_trajectory(self, silent=False):
+        """Immediately stops trajectory streaming and commands drone to LOITER hold."""
+        self.is_trajectory_streaming = False
+        if self.active_trajectory_task and not self.active_trajectory_task.done():
+            self.active_trajectory_task.cancel()
+            self.active_trajectory_task = None
+        if not silent:
+            self.log_msg("Maneuver stopped. Commanding LOITER...")
+            self.send_ble_command("LOITER")
+
 
 if __name__ == "__main__":
     app = ModernDroneGCS()

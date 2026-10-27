@@ -814,6 +814,38 @@ void dispatchCommand(String cmd) {
     commandImmediateLanding("COMMANDED_VIA_GCS");
   } else if (upperCmd == "ABORT" || upperCmd == "STOP" || upperCmd == "A") {
     abortToManual("COMMANDED_VIA_GCS");
+  } else if (upperCmd.startsWith("CMD:") || upperCmd.startsWith("MANEUVER:")) {
+    // Individual Maneuver Verification Commands:
+    // CMD:HOVER, CMD:STEP1, CMD:HCIRCLE, CMD:VCIRCLE, CMD:SPIRAL, CMD:FIGURE8, CMD:DIAMOND
+    String mName = upperCmd.substring(upperCmd.indexOf(':') + 1);
+    mName.trim();
+    Serial.print("[MANEUVER] Individual verification requested: ");
+    Serial.println(mName);
+
+    // Ensure we are armed and in flight or ready
+    if (currentPhase == FlightPhase::LOITER_HOVER || currentPhase == FlightPhase::GUIDED_TRAJECTORY) {
+      setFlightMode(COPTER_MODE_GUIDED);
+      setPhase(FlightPhase::GUIDED_TRAJECTORY, ("MANEUVER_" + mName).c_str());
+      // Latch current origin if not set
+      if (takeoffOriginX == 0.0f && takeoffOriginY == 0.0f) {
+        takeoffOriginX = localX;
+        takeoffOriginY = localY;
+      }
+      Serial.print("ACK:MANEUVER_ACCEPTED:");
+      Serial.println(mName);
+      if (BLE.connected()) {
+        String ackMsg = "ACK:" + mName + "\n";
+        txChar.writeValue((const uint8_t*)ackMsg.c_str(), ackMsg.length());
+      }
+    } else {
+      Serial.print("REJECT:MANEUVER_REQUIRES_AIRBORNE_HOVER (Current Phase: ");
+      Serial.print((uint8_t)currentPhase);
+      Serial.println(")");
+      if (BLE.connected()) {
+        String rejMsg = "REJECT:" + mName + ":NOT_HOVERING\n";
+        txChar.writeValue((const uint8_t*)rejMsg.c_str(), rejMsg.length());
+      }
+    }
   } else if (upperCmd == "ALT" || upperCmd == "ALTHOLD") {
     setFlightMode(COPTER_MODE_ALT_HOLD);
   } else if (upperCmd == "LOI" || upperCmd == "LOITER") {
