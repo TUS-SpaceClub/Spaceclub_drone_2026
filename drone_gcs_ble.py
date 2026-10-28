@@ -75,9 +75,9 @@ class ModernDroneGCS(ctk.CTk):
         self.csv_file = open(self.csv_path, mode='w', newline='', encoding='utf-8')
         self.csv_writer = csv.writer(self.csv_file)
         self.csv_writer.writerow([
-            "Time", "Armed", "Mode", "Rel_X_m", "Rel_Y_m", 
+            "Time", "Armed", "Mode", "Flow_Qual", "Rel_X_m", "Rel_Y_m", 
             "Rel_Alt_m", "Yaw_rad", "Roll_rad", "Pitch_rad", 
-            "Raw_X", "Raw_Y"
+            "Raw_X", "Raw_Y", "Failsafe", "Reject_Reason"
         ])
         self.csv_file.flush()
         
@@ -595,6 +595,7 @@ class ModernDroneGCS(ctk.CTk):
                         t_str,
                         self.is_armed,
                         self.flight_mode,
+                        self.flow_qual,
                         round(self.pos_x, 3),
                         round(self.pos_y, 3),
                         round(self.altitude, 3),
@@ -602,7 +603,9 @@ class ModernDroneGCS(ctk.CTk):
                         round(self.roll, 3),
                         round(self.pitch, 3),
                         round(self.raw_pos_x, 3),
-                        round(self.raw_pos_y, 3)
+                        round(self.raw_pos_y, 3),
+                        self.failsafe,
+                        self.reject_reason
                     ])
                     self.csv_file.flush()
                 except Exception as e:
