@@ -354,109 +354,92 @@ class ModernDroneGCS(ctk.CTk):
         self.hud_canvas.create_line(cx, cy-10, cx, cy+10, fill="#F1C40F", width=3)
 
     def update_radar(self):
-        """Draw the relative position of the drone on the competition field map."""
+        """Draw the relative position of the drone on the 5m x 5m arena map."""
         self.radar_canvas.delete("grid")
-        cw, ch = 750, 750
+        cw, ch = 520, 520
         
-        # Field dimensions (Rotated: Width=30m, Height=42m)
-        field_w = 30
-        field_h = 42
-        scale = 17 # 1m = 17px to fit in 750px height
+        # Arena dimensions: 5m x 5m (X: -2.5m .. +2.5m, Y: -2.5m .. +2.5m)
+        arena_size_m = 5.0
+        padding = 30
+        draw_size = cw - (padding * 2)  # 460px
+        scale = draw_size / arena_size_m  # 92 px per meter
         
-        # Center the field on the canvas
-        off_x = (cw - (field_w * scale)) / 2
-        off_y = (ch - (field_h * scale)) / 2
+        cx_canvas = cw / 2
+        cy_canvas = ch / 2
         
         def pt(mx, my):
-            return off_x + mx * scale, off_y + my * scale
-            
-        # Draw Field Boundaries
-        self.radar_canvas.create_rectangle(*pt(0,0), *pt(30,42), outline="#555555", fill="#111111", tags="grid")
-        
-        # Draw Marginal Areas (Left & Right 2m in rotated map)
-        self.radar_canvas.create_rectangle(*pt(0,0), *pt(2,42), fill="#222222", outline="#444444", tags="grid")
-        self.radar_canvas.create_rectangle(*pt(28,0), *pt(30,42), fill="#222222", outline="#444444", tags="grid")
-        
-        # Draw Area 2 (Top 10m)
-        self.radar_canvas.create_rectangle(*pt(2,0), *pt(28,10), fill="#1A1A1A", outline="#444444", tags="grid")
-        self.radar_canvas.create_text(*pt(15, 5), text="離着陸エリア②", fill="#444444", font=("Arial", 16, "bold"), tags="grid")
-        
-        # Draw Mission Area (Middle 22m)
-        self.radar_canvas.create_rectangle(*pt(2,10), *pt(28,32), fill="#112211", outline="#444444", tags="grid")
-        
-        # Draw Area 1 (Bottom 10m)
-        self.radar_canvas.create_rectangle(*pt(2,32), *pt(28,42), fill="#1A1A1A", outline="#444444", tags="grid")
-        self.radar_canvas.create_text(*pt(15, 37), text="離着陸エリア①", fill="#444444", font=("Arial", 16, "bold"), tags="grid")
-        
-        # Draw Runways in Area 1 (Bottom)
-        # Takeoff Runway (Center is exactly at X=13.0, Y=36.5) (1m wide x 9m long)
-        self.radar_canvas.create_rectangle(*pt(12.5,32), *pt(13.5,41), fill="#555555", outline="#777777", tags="grid")
-        self.radar_canvas.create_text(*pt(13, 38), text="滑走路", fill="#FFFFFF", font=("Arial", 9), angle=90, tags="grid")
-        
-        # Auto-landing Runway (X=25..28, Y=32..41) (3m wide x 9m long)
-        self.radar_canvas.create_rectangle(*pt(25,32), *pt(28,41), fill="#444444", tags="grid")
-        self.radar_canvas.create_text(*pt(26.5, 36.5), text="自動着陸用", fill="#AAAAAA", font=("Arial", 9), angle=90, tags="grid")
+            """Map local NED coordinates (mx: Right/East +Y, my: Forward/North +X) to canvas (px, py)."""
+            # Screen X = Center + (mx * scale)
+            # Screen Y = Center - (my * scale) (upward is positive forward)
+            return cx_canvas + (mx * scale), cy_canvas - (my * scale)
 
-        # Draw Runway in Area 2 (Top) (X=18.5..19.5, Y=2..10)
-        self.radar_canvas.create_rectangle(*pt(18.5,2), *pt(19.5,10), fill="#555555", outline="#777777", tags="grid")
-        self.radar_canvas.create_text(*pt(19, 6), text="滑走路", fill="#FFFFFF", font=("Arial", 9), angle=90, tags="grid")
-        
-        # Heavy Cargo Landing Position (X=19.5..22.5, Y=1..4)
-        self.radar_canvas.create_rectangle(*pt(19.5,1), *pt(22.5,4), fill="#332211", outline="#AA6622", tags="grid")
-        self.radar_canvas.create_text(*pt(21, 2.5), text="大型貨物", fill="#AA6622", font=("Arial", 9), tags="grid")
+        # Draw Arena Outer Boundary (5m x 5m)
+        p_tl = pt(-2.5, 2.5)
+        p_br = pt(2.5, -2.5)
+        self.radar_canvas.create_rectangle(p_tl[0], p_tl[1], p_br[0], p_br[1], outline="#3498DB", width=2, fill="#111822", tags="grid")
 
-        # Target Circle
-        self.radar_canvas.create_oval(*pt(15-7, 21-7), *pt(15+7, 21+7), outline="#00FF00", dash=(4,4), tags="grid")
-        
-        # Drop Zone (Center of circle: X=15, Y=21. W=12, H=5 in rotated)
-        self.radar_canvas.create_rectangle(*pt(9, 18.5), *pt(21, 23.5), outline="#FFFF00", dash=(2,2), tags="grid")
-        # Bonus 1 (Left 3m)
-        self.radar_canvas.create_rectangle(*pt(9, 18.5), *pt(12, 23.5), outline="#AAAA00", dash=(2,2), tags="grid")
-        # Bonus 2 (Middle 3x4m)
-        self.radar_canvas.create_rectangle(*pt(14, 19.5), *pt(18, 22.5), outline="#AAAA00", dash=(2,2), tags="grid")
-        # Bonus 3 (Top-Right 2x1m)
-        self.radar_canvas.create_rectangle(*pt(20, 18.5), *pt(21, 20.5), outline="#AAAA00", dash=(2,2), tags="grid")
+        # Draw Safety Boundary (4m x 4m internal zone)
+        s_tl = pt(-2.0, 2.0)
+        s_br = pt(2.0, -2.0)
+        self.radar_canvas.create_rectangle(s_tl[0], s_tl[1], s_br[0], s_br[1], outline="#E67E22", width=1, dash=(4, 4), tags="grid")
 
-        # Gauges (External Dimensions)
-        # Vertical Gauge (Left side)
-        self.radar_canvas.create_line(*pt(-1.5, 0), *pt(-1.5, 42), fill="#888888", arrow=tk.BOTH, tags="grid")
-        self.radar_canvas.create_text(*pt(-2.5, 21), text="42m", fill="#888888", font=("Arial", 14, "bold"), angle=90, tags="grid")
-        # Sub-vertical gauges
-        self.radar_canvas.create_line(*pt(-0.5, 0), *pt(-0.5, 10), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 5), text="10m", fill="#666666", font=("Arial", 12), angle=90, tags="grid")
-        self.radar_canvas.create_line(*pt(-0.5, 10), *pt(-0.5, 32), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 21), text="22m", fill="#666666", font=("Arial", 12), angle=90, tags="grid")
-        self.radar_canvas.create_line(*pt(-0.5, 32), *pt(-0.5, 42), fill="#666666", tags="grid")
-        self.radar_canvas.create_text(*pt(-1, 37), text="10m", fill="#666666", font=("Arial", 12), angle=90, tags="grid")
+        # Draw 1m Grid Lines
+        for m in range(-2, 3):
+            # Vertical grid lines (every 1m X)
+            l_top = pt(m, 2.5)
+            l_bot = pt(m, -2.5)
+            line_col = "#2C3E50" if m != 0 else "#7F8C8D"
+            line_w = 1 if m != 0 else 2
+            self.radar_canvas.create_line(l_top[0], l_top[1], l_bot[0], l_bot[1], fill=line_col, width=line_w, tags="grid")
+            if m != 0:
+                self.radar_canvas.create_text(l_bot[0], l_bot[1] + 12, text=f"{m:+}m", fill="#7F8C8D", font=("Arial", 9), tags="grid")
 
-        # Horizontal Gauge (Top side)
-        self.radar_canvas.create_line(*pt(0, -1.0), *pt(30, -1.0), fill="#888888", arrow=tk.BOTH, tags="grid")
-        self.radar_canvas.create_text(*pt(15, -2.0), text="30m", fill="#888888", font=("Arial", 14, "bold"), tags="grid")
+            # Horizontal grid lines (every 1m Y)
+            l_left = pt(-2.5, m)
+            l_right = pt(2.5, m)
+            self.radar_canvas.create_line(l_left[0], l_left[1], l_right[0], l_right[1], fill=line_col, width=line_w, tags="grid")
+            if m != 0:
+                self.radar_canvas.create_text(l_left[0] - 16, l_left[1], text=f"{m:+}m", fill="#7F8C8D", font=("Arial", 9), tags="grid")
+
+        # Center Origin / Takeoff Pad (0, 0)
+        c_r = 0.35 * scale  # 35cm takeoff radius
+        self.radar_canvas.create_oval(cx_canvas - c_r, cy_canvas - c_r, cx_canvas + c_r, cy_canvas + c_r, outline="#2ECC71", width=2, tags="grid")
+        self.radar_canvas.create_line(cx_canvas - 15, cy_canvas, cx_canvas + 15, cy_canvas, fill="#2ECC71", width=2, tags="grid")
+        self.radar_canvas.create_line(cx_canvas, cy_canvas - 15, cx_canvas, cy_canvas + 15, fill="#2ECC71", width=2, tags="grid")
+        self.radar_canvas.create_text(cx_canvas + 25, cy_canvas - 12, text="ORIGIN (0,0)", fill="#2ECC71", font=("Arial", 9, "bold"), tags="grid")
+
+        # 5m x 5m Arena Header and Dimension Labels
+        self.radar_canvas.create_text(cx_canvas, 14, text="--- EXPERIMENT ARENA (5.0m × 5.0m) ---", fill="#3498DB", font=("Arial", 11, "bold"), tags="grid")
+        self.radar_canvas.create_text(cw - 55, ch - 12, text="±2.5m Range", fill="#7F8C8D", font=("Arial", 9), tags="grid")
 
         # Drone coordinates mapping
-        # Takeoff at Area 1 Runway Center (Rotated: X=13.0, Y=36.5)
-        # Drone NED: Forward(+X) = Canvas UP(-Y), Right(+Y) = Canvas RIGHT(+X)
-        drone_map_x = 13.0 + self.pos_y
-        drone_map_y = 36.5 - self.pos_x
-        
-        cx, cy = pt(drone_map_x, drone_map_y)
-        
-        # Draw Drone Polygon
+        # In GCS coordinate frame: self.pos_x = Forward/North (+), self.pos_y = Right/East (+)
+        # Map: mx = self.pos_y, my = self.pos_x
+        drone_cx, drone_cy = pt(self.pos_y, self.pos_x)
+
+        # Draw Drone Polygon with Heading Arrow
         yaw = self.yaw
-        size = 12
-        p1_x = cx + size * math.sin(yaw)
-        p1_y = cy - size * math.cos(yaw)
-        p2_x = cx - size * math.cos(yaw - 0.5)
-        p2_y = cy - size * math.sin(yaw - 0.5)
-        p3_x = cx + size * math.cos(yaw + 0.5)
-        p3_y = cy + size * math.sin(yaw + 0.5)
-        
+        size = 14
+        # Nose point (forward along heading)
+        p1_x = drone_cx + size * math.sin(yaw)
+        p1_y = drone_cy - size * math.cos(yaw)
+        # Left rear
+        p2_x = drone_cx - size * math.cos(yaw - 0.5)
+        p2_y = drone_cy - size * math.sin(yaw - 0.5)
+        # Right rear
+        p3_x = drone_cx + size * math.cos(yaw + 0.5)
+        p3_y = drone_cy + size * math.sin(yaw + 0.5)
+
         self.radar_canvas.delete("drone")
-        self.radar_canvas.create_polygon(p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, fill="#00FF00", tags="drone")
-        
-        # Warn if roll is dangerously high (> 20 degrees)
-        if abs(self.roll) > 0.35: 
-            self.radar_canvas.itemconfig("drone", fill="#FF9900")
+        drone_color = "#00FF00" if self.is_armed else "#3498DB"
+        if abs(self.roll) > 0.35 or abs(self.pitch) > 0.35:
+            drone_color = "#E74C3C"  # Tilt warning
+        elif math.sqrt(self.pos_x**2 + self.pos_y**2) > 2.0:
+            drone_color = "#E67E22"  # Out-of-safety-zone warning
+
+        self.radar_canvas.create_polygon(p1_x, p1_y, p2_x, p2_y, p3_x, p3_y, fill=drone_color, outline="#FFFFFF", width=1, tags="drone")
+        # Position label next to drone
+        self.radar_canvas.create_text(drone_cx + 18, drone_cy - 12, text=f"X:{self.pos_x:+.2f} Y:{self.pos_y:+.2f}m", fill="#FFFFFF", font=("Arial", 9, "bold"), tags="drone")
 
     def update_ui_elements(self):
         """Update dynamic text fields and trigger redraws."""
