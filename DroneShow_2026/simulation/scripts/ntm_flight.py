@@ -81,7 +81,7 @@ class TelemetryRecorder:
 class SafetySupervisor:
     """Real-time watchdog and anomaly detector for non-GPS autonomous flight."""
 
-    def __init__(self, max_radius=12.0, max_altitude=3.5, min_flow_quality=25, heartbeat_timeout=15.0):
+    def __init__(self, max_radius=12.0, max_altitude=3.5, min_flow_quality=25, heartbeat_timeout=5.0):
         self.max_radius = max_radius
         self.max_altitude = max_altitude
         self.min_flow_quality = min_flow_quality
@@ -97,12 +97,30 @@ class SafetySupervisor:
     def update_heartbeat(self):
         self.last_heartbeat_time = time.time()
 
-    def check_health(self, x, y, z, flow_quality, rangefinder_m, ekf_flags, is_airborne):
+    def check_health(self, x, y, z, flow_quality, rangefinder_m, ekf_flags, is_airborne, time_boot_ms=None, last_lidar_time=None):
         now = time.time()
 
         # 1. Heartbeat Timeout Watchdog (< heartbeat_timeout, default 5.0s)
         if now - self.last_heartbeat_time > self.heartbeat_timeout:
             return self.trigger_abort(f"Heartbeat loss detected ({(now - self.last_heartbeat_time):.1f}s > {self.heartbeat_timeout:.1f}s)")
+
+        # 1b. Simulation Clock Freeze Watchdog (time_boot_ms stalled while host advances > 3.0s)
+        if time_boot_ms is not None and time_boot_ms > 0:
+            if not hasattr(self, "last_boot_ms") or self.last_boot_ms is None:
+                self.last_boot_ms = time_boot_ms
+                self.last_boot_advance_time = now
+            elif time_boot_ms > self.last_boot_ms:
+                self.last_boot_ms = time_boot_ms
+                self.last_boot_advance_time = now
+            elif is_airborne and (now - self.last_boot_advance_time > 3.0):
+                return self.trigger_abort("Simulation clock freeze detected: time_boot_ms frozen for > 3.0s")
+
+        # 1c. Stale Downward LiDAR Watchdog (> 2.5s update loss while airborne)
+        altitude = -z
+        if is_airborne and (altitude > 0.25 or rangefinder_m > 0.25):
+            if last_lidar_time is not None and last_lidar_time > 0:
+                if now - last_lidar_time > 2.5:
+                    return self.trigger_abort("Downward LiDAR update lost for > 2.5s (stale sensor)")
 
         # 2. Horizontal Geofence Watchdog (radius < max_radius while airborne)
         horiz_dist = math.sqrt(x**2 + y**2)
@@ -143,6 +161,15 @@ class SafetySupervisor:
                     return self.trigger_abort(f"LiDAR rangefinder measurement out of bounds for > 3.0s ({rangefinder_m:.2f}m)")
             else:
                 self.lidar_glitch_start_time = None
+
+            # 7. False-Low LiDAR Disparity Watchdog (LiDAR <= 5cm while EKF > 35cm for > 1.5s)
+            if rangefinder_m <= 0.05 and altitude > 0.35 and not self.abort_triggered:
+                if getattr(self, "lidar_disparity_start_time", None) is None:
+                    self.lidar_disparity_start_time = now
+                elif now - self.lidar_disparity_start_time > 1.5:
+                    return self.trigger_abort(f"LiDAR vs EKF altitude disparity: LiDAR={rangefinder_m:.2f}m while EKF={altitude:.2f}m")
+            else:
+                self.lidar_disparity_start_time = None
 
         return True
 
@@ -216,7 +243,7 @@ class NTMFlightController:
 
         self.master = None
         self.recorder = TelemetryRecorder(log_dir)
-        self.safety = SafetySupervisor(max_radius=12.0, max_altitude=3.5, min_flow_quality=25, heartbeat_timeout=15.0)
+        self.safety = SafetySupervisor(max_radius=12.0, max_altitude=3.5, min_flow_quality=25, heartbeat_timeout=5.0)
 
         # Vehicle State
         self.time_boot_ms = 0
@@ -238,9 +265,26 @@ class NTMFlightController:
         self.rc_chan2 = 1500
         self.rc_chan3 = 1500
         self.rc_chan4 = 1500
+        self.rc_chan6 = 2000
+        self.phase_name = "STANDBY_GROUND"
         self.enable_stick_intervention = True
         self.manual_intervention_triggered = False
         self.stick_intervention_delay = 0.0
+        self.use_sim_pilot_rc = False
+
+        # Raw FC HEARTBEAT Tracking & Intervention Causality
+        self.raw_hb_custom_mode = 0
+        self.raw_hb_sysid = 1
+        self.raw_hb_compid = 1
+        self.raw_hb_recv_time = 0.0
+        self.t_intervention_detected = None
+        self.t_hb_althold_ack = None
+
+        # Landing and Touchdown Detection State
+        self.last_lidar_time = 0.0
+        self.last_position_time = 0.0
+        self.last_evaluated_lidar_time = 0.0
+        self.consecutive_touchdown_samples = 0
 
         # Signal traps
         self.interrupted = False
@@ -251,7 +295,13 @@ class NTMFlightController:
         """Immediately aborts autonomous trajectory and hands over control to ALT_HOLD mode."""
         if not self.manual_intervention_triggered:
             self.manual_intervention_triggered = True
-            print(f"\n[STICK-INTERVENTION] Safety pilot manual stick intervention detected! ({reason})")
+            self.t_intervention_detected = time.time()
+            # 1. Update abort reason and safety state BEFORE mode change to guarantee strict logging causality
+            self.safety.trigger_abort(f"Stick intervention: {reason} -> ALT_HOLD takeover")
+            self.phase_name = "MANUAL_TAKEOVER_HOLD"
+            self.interrupted = False
+
+            print(f"\n[STICK-INTERVENTION] Safety pilot manual stick intervention detected! ({reason}) at t={self.t_intervention_detected:.3f}s")
             print("[STICK-INTERVENTION] Immediately aborting autonomous trajectory...")
             print("[STICK-INTERVENTION] Releasing all autonomous RC overrides to pilot...")
             self._release_rc_override()
@@ -261,7 +311,6 @@ class NTMFlightController:
                 print(f"[STICK-INTERVENTION] Autopilot flight mode transitioned to {self.current_mode}. Safe manual takeover active!")
             except Exception as e:
                 print(f"[WARN] Error transitioning to ALT_HOLD on intervention: {e}")
-            self.safety.trigger_abort(f"Stick intervention: {reason} -> ALT_HOLD takeover")
 
     def _handle_signal(self, signum, frame):
         print(f"\n[SIGNAL] Caught signal {signum}. Triggering emergency controlled landing...")
@@ -320,6 +369,12 @@ class NTMFlightController:
                 mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                 msg_id, 100000, 0, 0, 0, 0, 0
             )
+        # Request high-rate RC_CHANNELS (msg #65) at 20 Hz (50000 us)
+        self.master.mav.command_long_send(
+            self.master.target_system, self.master.target_component,
+            mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            65, 50000, 0, 0, 0, 0, 0
+        )
 
     def set_ekf_origin(self, lat=35.6895, lon=139.6917, alt=50.0):
         """Transmits SET_GPS_GLOBAL_ORIGIN (MAVLink #48 / #318) to anchor local NED frame."""
@@ -399,6 +454,10 @@ class NTMFlightController:
 
     def set_mode(self, mode_name="GUIDED", timeout=10.0):
         """Switches ArduCopter mode via MAV_CMD_DO_SET_MODE."""
+        if self.current_mode == mode_name:
+            print(f"[MODE] Already in requested flight mode: {mode_name}")
+            return True
+
         mode_map = {"GUIDED": 4, "LAND": 9, "ALT_HOLD": 2, "LOITER": 5}
         mode_id = mode_map.get(mode_name, 4)
 
@@ -454,6 +513,9 @@ class NTMFlightController:
         3. Maintains attitude strictly within +/-10 deg using pure inertial/rate gyro stabilization.
         4. Once target altitude (~0.8m) is reached and stabilized, transitions to GUIDED mode for optical-flow hover.
         """
+        self.phase_name = "TAKEOFF_CLIMB"
+        self.phase_name = "TAKEOFF_CLIMB"
+        self.phase_name = "TAKEOFF_CLIMB"
         print(f"\n[TAKEOFF-ALTHOLD] Performing vertical liftoff to {self.target_alt:.2f}m in ALT_HOLD mode...")
         self.safety.update_heartbeat()
 
@@ -615,6 +677,8 @@ class NTMFlightController:
             self._fly_circle()
         elif self.pattern == "square":
             self._fly_square()
+        elif self.pattern == "step1_50cm":
+            self._fly_step1_50cm()
         else:
             self._fly_forward_hold()
 
@@ -720,6 +784,130 @@ class NTMFlightController:
 
         print("\n[SQUARE] Square trajectory sequence completed!")
 
+    def _fly_step1_50cm(self, dist=0.50):
+        """
+        Executes Step 1 50cm closed-loop trajectory:
+        HOVER_INITIAL (3.0s) -> MOVE_FORWARD (5.0s smooth pursuit) ->
+        HOVER_MID (3.0s) -> MOVE_BACKWARD (5.0s smooth return) ->
+        HOVER_FINAL (3.0s)
+        Uses ONLY FC estimated position (LOCAL_POSITION_NED: self.x, self.y, self.z) for guidance.
+        """
+        hz = 10
+        start_x = self.x
+        start_y = self.y
+        z_sp = -self.target_alt
+
+        print()
+        print("[STEP1-50CM] Starting Step 1 50cm trajectory: Anchor=(%.3f, %.3f), Target Dist=%.2fm..." % (start_x, start_y, dist))
+
+        # 1. HOVER_INITIAL (3.0s sim time)
+        self.phase_name = "HOVER_INITIAL"
+        print()
+        print("[STEP1:HOVER_INITIAL] Holding initial hover at (%.3f, %.3f) for 3.0s sim time..." % (start_x, start_y))
+        h_start_boot = self.time_boot_ms
+        step = 0
+        while True:
+            if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+                break
+            sim_elapsed = (self.time_boot_ms - h_start_boot) / 1000.0 if self.time_boot_ms > h_start_boot else step / float(hz)
+            if sim_elapsed >= 3.0:
+                break
+            self._send_setpoint_local_ned(start_x, start_y, z_sp, 0.0, 0.0, 0.0)
+            self._pump_mavlink()
+            step += 1
+            time.sleep(1.0 / hz)
+
+        if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+            return
+
+        # 2. MOVE_FORWARD (+0.50m Target, 5.0s sim time for smooth deceleration & zero-jerk settling)
+        self.phase_name = "MOVE_FORWARD"
+        fwd_target_x = start_x + dist
+        print()
+        print("[STEP1:MOVE_FORWARD] Translating forward to X=%.3fm (5.0s sim time)..." % fwd_target_x)
+        fwd_start_boot = self.time_boot_ms
+        step = 0
+        while True:
+            if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+                break
+            sim_elapsed = (self.time_boot_ms - fwd_start_boot) / 1000.0 if self.time_boot_ms > fwd_start_boot else step / float(hz)
+            if sim_elapsed >= 5.0:
+                break
+            self._send_setpoint_local_ned(fwd_target_x, start_y, z_sp, 0.0, 0.0, 0.0)
+            self._pump_mavlink()
+            step += 1
+            time.sleep(1.0 / hz)
+
+        print()
+        print("[STEP1:MOVE_FORWARD] Forward translation reached: dx=%.1fcm (FC Est)" % ((self.x - start_x)*100.0))
+
+        if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+            return
+
+        # 3. HOVER_MID (3.0s sim time)
+        self.phase_name = "HOVER_MID"
+        print()
+        print("[STEP1:HOVER_MID] Holding forward mid hover at X=%.3fm for 3.0s sim time..." % fwd_target_x)
+        mid_start_boot = self.time_boot_ms
+        step = 0
+        while True:
+            if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+                break
+            sim_elapsed = (self.time_boot_ms - mid_start_boot) / 1000.0 if self.time_boot_ms > mid_start_boot else step / float(hz)
+            if sim_elapsed >= 3.0:
+                break
+            self._send_setpoint_local_ned(fwd_target_x, start_y, z_sp, 0.0, 0.0, 0.0)
+            self._pump_mavlink()
+            step += 1
+            time.sleep(1.0 / hz)
+
+        if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+            return
+
+        # 4. MOVE_BACKWARD (Target: start_x, 5.0s sim time for smooth return & zero-jerk settling)
+        self.phase_name = "MOVE_BACKWARD"
+        print()
+        print("[STEP1:MOVE_BACKWARD] Returning to start X=%.3fm (5.0s sim time)..." % start_x)
+        back_start_boot = self.time_boot_ms
+        step = 0
+        while True:
+            if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+                break
+            sim_elapsed = (self.time_boot_ms - back_start_boot) / 1000.0 if self.time_boot_ms > back_start_boot else step / float(hz)
+            if sim_elapsed >= 5.0:
+                break
+            self._send_setpoint_local_ned(start_x, start_y, z_sp, 0.0, 0.0, 0.0)
+            self._pump_mavlink()
+            step += 1
+            time.sleep(1.0 / hz)
+
+        print()
+        print("[STEP1:MOVE_BACKWARD] Return displacement reached: dx=%.1fcm (FC Est)" % ((self.x - start_x)*100.0))
+
+        if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+            return
+
+        # 5. HOVER_FINAL (3.0s sim time)
+        self.phase_name = "HOVER_FINAL"
+        print()
+        print("[STEP1:HOVER_FINAL] Holding final hover at (%.3f, %.3f) for 3.0s sim time..." % (start_x, start_y))
+        final_start_boot = self.time_boot_ms
+        step = 0
+        while True:
+            if self.safety.abort_triggered or self.interrupted or self.manual_intervention_triggered:
+                break
+            sim_elapsed = (self.time_boot_ms - final_start_boot) / 1000.0 if self.time_boot_ms > final_start_boot else step / float(hz)
+            if sim_elapsed >= 3.0:
+                break
+            self._send_setpoint_local_ned(start_x, start_y, z_sp, 0.0, 0.0, 0.0)
+            self._pump_mavlink()
+            step += 1
+            time.sleep(1.0 / hz)
+
+        print()
+        print("[STEP1-50CM] Closed-loop 50cm trajectory sequence completed!")
+        print()
+
     def _fly_forward_hold(self):
         """Flies forward, holds position, then returns to origin."""
         hz = 10
@@ -771,7 +959,8 @@ class NTMFlightController:
         )
 
     def land_and_disarm(self, timeout=25.0):
-        """Commands smooth vertical descent in LAND mode and executes immediate touchdown disarm."""
+        """Commands smooth vertical descent in LAND mode and executes multi-frame verified touchdown disarm."""
+        self.phase_name = "CONTROLLED_DESCENT"
         print("\n[LANDING] Commanding vertical landing in LAND mode...")
         self._send_throttle_override(1380)
         try:
@@ -785,34 +974,63 @@ class NTMFlightController:
             except Exception:
                 pass
 
+        self.consecutive_touchdown_samples = 0
+        self.last_evaluated_lidar_time = 0.0
+
         start = time.time()
         while time.time() - start < timeout:
             self._send_throttle_override(1380)
             self._pump_mavlink()
-            current_alt = self.rangefinder_m if self.rangefinder_m > 0 else -self.z
+            now = time.time()
 
-            print(
-                f"\r[LANDING] Alt: {current_alt:.2f}m | Lidar: {self.rangefinder_m*100.0:.0f}cm | "
-                f"Vz: {self.vz:.2f}m/s | Armed: {self.is_armed}",
-                end="", flush=True
-            )
+            # Manual Abort Checks: Delegate directly to unified handle_stick_intervention handler
+            if not self.manual_intervention_triggered:
+                if self.rc_chan6 <= 1400:
+                    print(f"\n[LANDING ABORT] CH6 switch OFF detected ({self.rc_chan6}us <= 1400us)! Invoking handle_stick_intervention...")
+                    self.handle_stick_intervention(f"Pilot switch toggle: CH6 OFF ({self.rc_chan6}us <= 1400us)")
+                    return False
 
-            # Ground contact condition: downward LiDAR <= 6.5cm (0.065m) or altitude <= 0.065m, or disarmed
-            is_on_ground = (self.rangefinder_m > 0 and self.rangefinder_m <= 0.065) or (current_alt <= 0.065) or (not self.is_armed)
+                if abs(self.rc_chan1 - 1500) > 70 or abs(self.rc_chan2 - 1500) > 70 or abs(self.rc_chan4 - 1500) > 80:
+                    print(f"\n[LANDING ABORT] Safety pilot stick intervention detected! Invoking handle_stick_intervention...")
+                    self.handle_stick_intervention(f"Pilot stick deflection: Ch1={self.rc_chan1}, Ch2={self.rc_chan2}, Ch4={self.rc_chan4}")
+                    return False
 
             if not self.is_armed:
-                print(
-                    f"\n[LANDING] Touchdown confirmed! Vehicle state is DISARMED on ground "
-                    f"(Lidar: {self.rangefinder_m*100.0:.1f}cm, Alt: {current_alt:.2f}m)."
-                )
+                print(f"\n[LANDING] Touchdown confirmed! Vehicle state is DISARMED on ground.")
                 self.is_airborne = False
                 return True
 
-            # Immediate force disarm as soon as vehicle touches ground (LiDAR <= 6cm)
-            if is_on_ground:
+            current_alt = self.rangefinder_m if self.rangefinder_m > 0 else -self.z
+            print(
+                f"\r[LANDING] Alt: {current_alt:.2f}m | Lidar: {self.rangefinder_m*100.0:.0f}cm | "
+                f"Vz: {self.vz:.2f}m/s | Armed: {self.is_armed} | TouchFrames: {self.consecutive_touchdown_samples}",
+                end="", flush=True
+            )
+
+            # Touchdown verification requires fresh data & multi-frame debounce on distinct samples
+            is_new_sample = (self.last_lidar_time > self.last_evaluated_lidar_time)
+            lidar_fresh = (0.0 <= (now - self.last_lidar_time) < 0.50) if self.last_lidar_time > 0 else False
+            pos_fresh = (0.0 <= (now - self.last_position_time) < 0.50) if self.last_position_time > 0 else False
+            not_future = (self.last_lidar_time <= now + 0.05) and (self.last_position_time <= now + 0.05)
+
+            ekf_alt = -self.z
+            lidar_valid = (not math.isnan(self.rangefinder_m) and not math.isinf(self.rangefinder_m))
+            ekf_valid = (not math.isnan(ekf_alt) and not math.isinf(ekf_alt))
+            lidar_touch = lidar_valid and (0.01 <= self.rangefinder_m <= 0.070)
+            ekf_touch = ekf_valid and (ekf_alt <= 0.085)
+
+            if is_new_sample:
+                self.last_evaluated_lidar_time = self.last_lidar_time
+                if lidar_fresh and pos_fresh and not_future and lidar_touch and ekf_touch:
+                    self.consecutive_touchdown_samples += 1
+                else:
+                    self.consecutive_touchdown_samples = 0
+
+            if self.consecutive_touchdown_samples >= 2:
+                self.phase_name = "TOUCHDOWN_DISARM"
                 print(
-                    f"\n[LANDING] Ground contact detected by downward LiDAR <= 6cm (Lidar: {self.rangefinder_m*100.0:.1f}cm, Alt: {current_alt:.2f}m). "
-                    "Sending immediate disarm command..."
+                    f"\n[LANDING] Touchdown verified across >=2 distinct frames "
+                    f"(LiDAR: {self.rangefinder_m*100.0:.1f}cm, EKF Alt: {ekf_alt*100.0:.1f}cm). Sending DISARM..."
                 )
                 self._release_rc_override()
                 self.master.mav.command_long_send(
@@ -820,31 +1038,59 @@ class NTMFlightController:
                     mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0,
                     0.0, 21196.0, 0, 0, 0, 0, 0
                 )
-                time.sleep(0.05)
-                self._pump_mavlink()
-                if not self.is_armed:
-                    print(f"\n[LANDING] Touchdown confirmed! Vehicle state is DISARMED on ground.")
-                    self.is_airborne = False
-                    return True
+                for _ in range(5):
+                    time.sleep(0.05)
+                    self._pump_mavlink()
+                    if not self.is_armed:
+                        print("\n[LANDING] Touchdown confirmed! Vehicle state is DISARMED on ground.")
+                        self.is_airborne = False
+                        return True
+                print("\n[LANDING WARNING] Disarm command sent but not yet confirmed by vehicle state.")
 
             time.sleep(0.02)
 
-        # Final fallback disarm if timeout reached
-        print("\n[LANDING] Timeout reached. Forcing disarm...")
-        self.master.mav.command_long_send(
-            self.master.target_system, self.master.target_component,
-            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0,
-            0.0, 21196.0, 0, 0, 0, 0, 0
-        )
-        time.sleep(0.5)
+        # Fallback handling if touchdown detection window expires
+        print("\n[LANDING] Landing timeout reached. Checking proximity before disarm...")
         self._pump_mavlink()
-        current_alt = self.rangefinder_m if self.rangefinder_m > 0 else -self.z
-        is_on_ground = (self.rangefinder_m <= 0.15) and (current_alt <= 0.15)
-        if not self.is_armed and is_on_ground:
-            print(f"\n[LANDING] Touchdown confirmed after force disarm (Lidar: {self.rangefinder_m*100.0:.1f}cm).")
+
+        if not self.is_armed:
             self.is_airborne = False
             return True
-        return False
+
+        now = time.time()
+        lidar_fresh = (0.0 <= (now - self.last_lidar_time) < 0.50) if self.last_lidar_time > 0 else False
+        pos_fresh = (0.0 <= (now - self.last_position_time) < 0.50) if self.last_position_time > 0 else False
+        not_future = (self.last_lidar_time <= now + 0.05) and (self.last_position_time <= now + 0.05)
+        ekf_alt = -self.z
+        lidar_valid = (not math.isnan(self.rangefinder_m) and not math.isinf(self.rangefinder_m))
+        ekf_valid = (not math.isnan(ekf_alt) and not math.isinf(ekf_alt))
+        lidar_touch = lidar_valid and (0.01 <= self.rangefinder_m <= 0.070)
+        ekf_touch = ekf_valid and (ekf_alt <= 0.085)
+
+        # UNIFIED CRITICAL SAFETY RULE: Never force disarm unless >=2 distinct frames confirmed!
+        if (self.consecutive_touchdown_samples >= 2 and
+                lidar_fresh and pos_fresh and not_future and lidar_touch and ekf_touch):
+            print(f"[LANDING] Near-ground confirmed on timeout across >=2 frames (Alt: {self.rangefinder_m*100.0:.1f}cm). Disarming...")
+            self._release_rc_override()
+            self.master.mav.command_long_send(
+                self.master.target_system, self.master.target_component,
+                mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0,
+                0.0, 21196.0, 0, 0, 0, 0, 0
+            )
+            for _ in range(5):
+                time.sleep(0.05)
+                self._pump_mavlink()
+                if not self.is_armed:
+                    self.is_airborne = False
+                    return True
+            print("[LANDING WARNING] Disarm sent on timeout but state not confirmed! is_airborne remains True.")
+            return False
+        else:
+            print(
+                f"[LANDING WARNING] Vehicle still airborne or sensors uncorroborated "
+                f"(TouchFrames: {self.consecutive_touchdown_samples}, LiDAR: {self.rangefinder_m*100.0:.1f}cm, EKF Alt: {ekf_alt*100.0:.1f}cm)! Force disarm REFUSED."
+            )
+            return False
 
     def _pump_mavlink(self):
         """Consumes all pending MAVLink packets from socket buffer and updates state."""
@@ -860,16 +1106,26 @@ class NTMFlightController:
             mtype = msg.get_type()
 
             if mtype == "HEARTBEAT":
+                now_hb = time.time()
                 self.safety.update_heartbeat()
                 self.is_armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
-                custom_mode = msg.custom_mode
+                self.raw_hb_custom_mode = msg.custom_mode
+                self.raw_hb_sysid = msg.get_srcSystem()
+                self.raw_hb_compid = msg.get_srcComponent()
+                self.raw_hb_recv_time = now_hb
+
                 mode_map = {0: "STABILIZE", 1: "ACRO", 2: "ALT_HOLD", 3: "AUTO", 4: "GUIDED", 5: "LOITER", 9: "LAND"}
-                self.current_mode = mode_map.get(custom_mode, f"MODE_{custom_mode}")
+                self.current_mode = mode_map.get(self.raw_hb_custom_mode, f"MODE_{self.raw_hb_custom_mode}")
+
+                # If manual intervention was triggered and FC reports ALT_HOLD mode, capture strict ack time
+                if self.manual_intervention_triggered and self.raw_hb_custom_mode == 2 and self.t_hb_althold_ack is None:
+                    self.t_hb_althold_ack = now_hb
 
             elif mtype == "LOCAL_POSITION_NED":
                 self.time_boot_ms = msg.time_boot_ms
                 self.x, self.y, self.z = msg.x, msg.y, msg.z
                 self.vx, self.vy, self.vz = msg.vx, msg.vy, msg.vz
+                self.last_position_time = time.time()
 
             elif mtype == "ATTITUDE":
                 self.roll = math.degrees(msg.roll)
@@ -882,22 +1138,31 @@ class NTMFlightController:
                 self.flow_y = msg.flow_comp_m_y
 
             elif mtype == "DISTANCE_SENSOR":
-                # current_distance in centimeters -> convert to meters
-                self.rangefinder_m = msg.current_distance / 100.0
+                # Validate sensor reading before updating state
+                dist_cm = msg.current_distance
+                if math.isfinite(dist_cm) and 0 < dist_cm < 4000:
+                    self.rangefinder_m = dist_cm / 100.0
+                    self.last_lidar_time = time.time()
 
             elif mtype == "RC_CHANNELS":
                 self.rc_chan1 = msg.chan1_raw
                 self.rc_chan2 = msg.chan2_raw
                 self.rc_chan3 = msg.chan3_raw
                 self.rc_chan4 = msg.chan4_raw
+                self.rc_chan6 = getattr(msg, "chan6_raw", 2000)
                 if (
                     self.enable_stick_intervention
                     and not self.manual_intervention_triggered
                     and self.is_airborne
-                    and self.current_mode in ["LOITER", "GUIDED"]
+                    and self.current_mode in ["LOITER", "GUIDED", "LAND"]
                 ):
+                    # Manual switch toggle OFF (<= 1400us)
+                    if self.rc_chan6 <= 1400:
+                        self.handle_stick_intervention(
+                            f"Pilot switch toggle: CH6 OFF ({self.rc_chan6}us <= 1400us)"
+                        )
                     # Deflection > 70us from neutral (1500) indicates intentional pilot stick input
-                    if abs(self.rc_chan1 - 1500) > 70 or abs(self.rc_chan2 - 1500) > 70 or abs(self.rc_chan4 - 1500) > 80:
+                    elif abs(self.rc_chan1 - 1500) > 70 or abs(self.rc_chan2 - 1500) > 70 or abs(self.rc_chan4 - 1500) > 80:
                         self.handle_stick_intervention(
                             f"Pilot stick deflection: Ch1={self.rc_chan1}, Ch2={self.rc_chan2}, Ch4={self.rc_chan4}"
                         )
@@ -919,7 +1184,9 @@ class NTMFlightController:
             # Run safety supervisor health check
             self.safety.check_health(
                 self.x, self.y, self.z, self.flow_quality,
-                self.rangefinder_m, self.ekf_flags, self.is_airborne
+                self.rangefinder_m, self.ekf_flags, self.is_airborne,
+                time_boot_ms=self.time_boot_ms,
+                last_lidar_time=self.last_lidar_time
             )
 
             # Record telemetry CSV row
@@ -957,29 +1224,49 @@ class NTMFlightController:
             settle_start = time.time()
             target_x = self.x
             target_y = self.y
-            while time.time() - settle_start < 2.5:
+            stable_count = 0
+            while time.time() - settle_start < 6.0:
                 self._send_setpoint_local_ned(target_x, target_y, -self.target_alt, 0.0, 0.0, 0.0)
                 self._pump_mavlink()
-                if abs(self.vx) < 0.05 and abs(self.vy) < 0.05:
-                    break
+                # Reversible FC-Observation Stability Gate (ONLY FC observations: vx, vy, vz, roll, pitch, alt)
+                cur_alt = self.rangefinder_m if self.rangefinder_m > 0 else -self.z
+                vel_ok = abs(self.vx) <= 0.05 and abs(self.vy) <= 0.05 and abs(self.vz) <= 0.08
+                att_ok = abs(self.roll) <= 3.0 and abs(self.pitch) <= 3.0
+                alt_ok = (self.target_alt - 0.10) <= cur_alt <= (self.target_alt + 0.15)
+                if vel_ok and att_ok and alt_ok:
+                    stable_count += 1
+                    if stable_count >= 10:  # 0.5s continuous stability at 20Hz
+                        print(f"\n[TRANSITION] FC Stability Gate PASSED (0.5s continuous: Vx={self.vx:+.3f}, Vy={self.vy:+.3f}, Vz={self.vz:+.3f}, Alt={cur_alt:.2f}m)!")
+                        break
+                else:
+                    stable_count = 0
                 time.sleep(0.05)
 
-            # 4. Transition to LOITER mode for stable optical flow hover
-            print(f"\n[TRANSITION] Switching to {self.hover_mode} mode for autonomous hover sequence...")
-            self.set_mode(self.hover_mode)
-            self._send_throttle_override(1500)
-            self._pump_mavlink()
+            # 4. Transition to hover_mode (skip for step1_50cm to stay in GUIDED)
+            if self.pattern != "step1_50cm":
+                print(f"\n[TRANSITION] Switching to {self.hover_mode} mode for autonomous hover sequence...")
+                self.set_mode(self.hover_mode)
+                self._send_throttle_override(1500)
+                self._pump_mavlink()
 
             if not self.safety.abort_triggered and not self.interrupted and not self.manual_intervention_triggered:
                 self.execute_trajectory()
+
+            if not self.safety.abort_triggered and not self.interrupted and not self.manual_intervention_triggered:
                 self.land_and_disarm()
-            elif self.manual_intervention_triggered:
+
+            if self.safety.abort_triggered and self.is_airborne and not self.manual_intervention_triggered:
+                print("\n[SAFETY-ABORT] Mission aborted in-flight! Executing emergency safe landing sequence...")
+                self.land_and_disarm()
+
+            if self.manual_intervention_triggered:
                 print("\n[MANUAL-TAKEOVER] Autonomous mission terminated. Holding ALT_HOLD manual takeover state for 3 seconds...")
+                self.phase_name = "MANUAL_TAKEOVER_HOLD"
                 takeover_start = time.time()
                 while time.time() - takeover_start < 3.0:
                     self._pump_mavlink()
                     time.sleep(0.1)
-                print("[MANUAL-TAKEOVER] Executing controlled landing following manual takeover...")
+                print("[MANUAL-TAKEOVER] Executing test supervisor controlled landing following manual takeover...")
                 self.land_and_disarm()
 
         except Exception as e:
@@ -989,8 +1276,9 @@ class NTMFlightController:
         finally:
             # Enforce safe landing if still armed
             if self.is_armed:
-                current_alt = self.rangefinder_m if self.rangefinder_m > 0 else -self.z
-                if self.is_airborne and current_alt > 0.18:
+                ekf_alt = -self.z
+                current_alt = self.rangefinder_m if (self.rangefinder_m > 0.05 and math.isfinite(self.rangefinder_m)) else ekf_alt
+                if self.is_airborne and (current_alt > 0.18 or ekf_alt > 0.18):
                     print("\n[SHUTDOWN] Vehicle is still armed and airborne; executing safe landing sequence...")
                     self.land_and_disarm()
                 else:
@@ -1000,8 +1288,11 @@ class NTMFlightController:
                         mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0,
                         0.0, 21196.0, 0, 0, 0, 0, 0
                     )
-                    time.sleep(0.5)
-                    self._pump_mavlink()
+                    for _ in range(10):
+                        time.sleep(0.1)
+                        self._pump_mavlink()
+                        if not self.is_armed:
+                            break
 
             self.recorder.flush_and_close()
 
@@ -1015,14 +1306,14 @@ class NTMFlightController:
             print(f"  Final Position          : ({self.x:.2f}, {self.y:.2f}, {-self.z:.2f})m")
             print(f"  Final Rangefinder       : {self.rangefinder_m*100.0:.0f} cm")
             print(f"  Failsafe Abort State    : {'TRIGGERED: ' + self.safety.abort_reason if self.safety.abort_triggered else 'NOMINAL (No aborts)'}")
-            print(f"  Exit Verdict            : {'SUCCESS (Exit Code 0)' if exit_code == 0 and not self.safety.abort_triggered else 'FAILURE (Exit Code 1)'}")
-            print("==========================================================")
-
             if self.manual_intervention_triggered and not self.interrupted:
                 # Successfully verified stick intervention safety handover
                 exit_code = 0
             elif self.safety.abort_triggered and exit_code == 0:
                 exit_code = 1
+
+            print(f"  Exit Verdict            : {'SUCCESS (Exit Code 0)' if exit_code == 0 else 'FAILURE (Exit Code 1)'}")
+            print("==========================================================")
 
             sys.exit(exit_code)
 
@@ -1031,7 +1322,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="NTM Drone Autonomous Flight Script & Safety Failsafe")
     parser.add_argument("--connect", default="tcp:127.0.0.1:5762", help="MAVLink connection string (default: tcp:127.0.0.1:5762)")
     parser.add_argument("--alt", type=float, default=0.8, help="Target flight altitude in meters (default: 0.8m)")
-    parser.add_argument("--pattern", default="hover", choices=["hover", "circle", "square", "forward"], help="Trajectory pattern (default: hover)")
+    parser.add_argument("--pattern", default="hover", choices=["hover", "circle", "square", "forward", "step1_50cm"], help="Trajectory pattern (default: hover)")
     parser.add_argument("--hover-mode", default="loiter", choices=["loiter", "guided"], help="Hover mode for position hold (default: loiter)")
     parser.add_argument("--radius", type=float, default=1.0, help="Trajectory radius in meters for circle pattern (default: 1.0m)")
     parser.add_argument("--duration", type=float, default=15.0, help="Trajectory duration in seconds for circle pattern (default: 15s)")

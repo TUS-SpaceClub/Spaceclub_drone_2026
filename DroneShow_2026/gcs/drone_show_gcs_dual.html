@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>SPACE CLUB DRONE SHOW 2026 — DUAL DRONE GCS (2機同時制御)</title>
+<style>
+  :root {
+    --bg-main: #070b14;
+    --bg-panel: #0f172a;
+    --bg-card: #1e293b;
+    --border: #334155;
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+    --d1-color: #38bdf8;
+    --d2-color: #f59e0b;
+    --green: #22c55e;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg-main);
+    color: var(--text-main);
+    font-family: "Segoe UI", "Meiryo", sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    height: 48px;
+    background: #0b1324;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    flex-shrink: 0;
+  }
+  .brand {
+    font-weight: 800;
+    font-size: 15px;
+    letter-spacing: 1px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .badge-dual {
+    background: linear-gradient(90deg, #0284c7, #d97706);
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .conn-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  select, input[type="text"] {
+    background: #090f1d;
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    color: #fff;
+    background: #1e293b;
+    transition: 0.15s;
+  }
+  .btn:hover { filter: brightness(1.15); }
+  .btn-blue { background: #2563eb; border-color: #3b82f6; }
+  .btn-amber { background: #d97706; border-color: #f59e0b; }
+  .btn-green { background: #16a34a; border-color: #22c55e; }
+  .btn-red { background: #dc2626; border-color: #ef4444; }
+  .btn-black { background: #0f172a; border-color: #334155; }
+
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 430px;
+    gap: 10px;
+    padding: 10px;
+    min-height: 0;
+  }
+  .left-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .arena-box {
+    flex: 1;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 260px;
+  }
+  .arena-header {
+    padding: 8px 12px;
+    background: rgba(15, 23, 42, 0.9);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+  }
+  #arenaCanvas {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+  }
+  .ctrl-box {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .target-selector {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .target-btn {
+    padding: 7px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #0b1324;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: center;
+  }
+  .target-btn.active-all { background: #1d4ed8; color: #fff; border-color: #60a5fa; }
+  .target-btn.active-mirror { background: linear-gradient(90deg, #0284c7, #d97706); color: #fff; border-color: #fbbf24; }
+  .target-btn.active-d1 { background: #0369a1; color: #fff; border-color: #38bdf8; }
+  .target-btn.active-d2 { background: #b45309; color: #fff; border-color: #f59e0b; }
+
+  .flight-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+  }
+  .maneuver-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .cmd-row {
+    display: flex;
+    gap: 6px;
+  }
+  .cmd-row input { flex: 1; font-family: monospace; font-size: 13px; }
+
+  .right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .drone-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .drone-card {
+    background: var(--bg-panel);
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .drone-card.d1 { border-top: 4px solid var(--d1-color); }
+  .drone-card.d2 { border-top: 4px solid var(--d2-color); }
+  .drone-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 800;
+    font-size: 13px;
+  }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    padding: 3px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  .kv-val { font-family: monospace; font-weight: 700; }
+
+  .log-panel {
+    flex: 1;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #logBox {
+    flex: 1;
+    background: #050811;
+    border: 1px solid #1e293b;
+    border-radius: 6px;
+    padding: 8px;
+    overflow-y: auto;
+    font-family: monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .log-ok { color: #4ade80; }
+  .log-err { color: #f87171; }
+  .log-show { color: #38bdf8; font-weight: 700; }
+
+  body.viewer-mode .ctrl-box,
+  body.viewer-mode .conn-bar { display: none !important; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span>SPACE CLUB DRONE SHOW 2026</span>
+    <span class="badge-dual">DUAL DRONE GCS (2機同時制御)</span>
+    <span id="viewerBadge" style="display:none; background:#334155; padding:2px 8px; border-radius:8px; font-size:11px;">VIEW ONLY</span>
+  </div>
+  <div class="conn-bar">
+    <select id="devSelect"><option value="COM3">COM3 (2.4GHz ESB Dongle)</option></select>
+    <button class="btn btn-black" onclick="scanDevices()">SCAN</button>
+    <button class="btn btn-blue" id="btnConnect" onclick="toggleConnect()">CONNECT</button>
+    <button class="btn btn-amber" id="btnDemo" onclick="toggleDemo()">2機SIMULATOR: OFF</button>
+  </div>
+</header>
+
+<main>
+  <div class="left-col">
+    <div class="arena-box">
+      <div class="arena-header">
+        <div>
+          <span style="color:var(--d1-color); font-weight:800;">● DRONE 1 (Cyan)</span> &nbsp;|&nbsp;
+          <span style="color:var(--d2-color); font-weight:800;">● DRONE 2 (Amber)</span> &nbsp;|&nbsp;
+          <span id="lblActiveStatus" style="color:#cbd5e1;">待機中: 送信先と演目を選択してください</span>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <span style="font-size:11px; color:var(--text-muted);">機体間隔(m):</span>
+          <input type="text" id="spacingInput" value="2.0" style="width:48px; text-align:center;" onchange="updateSpacing()">
+          <button class="btn btn-black" onclick="toggleViewMode()" id="btnViewMode">3D VIEW</button>
+          <button class="btn btn-black" onclick="resetOrigin()">原点(0,0)</button>
+          <button class="btn btn-black" onclick="clearTrails()">軌跡消去</button>
+        </div>
+      </div>
+      <canvas id="arenaCanvas"></canvas>
+    </div>
+
+    <div class="ctrl-box">
+      <div class="target-selector">
+        <button class="target-btn active-all" id="tBtn_ALL" onclick="setTarget('ALL')">🌐 ALL (2機同時・同方向)</button>
+        <button class="target-btn" id="tBtn_MIRROR" onclick="setTarget('MIRROR')">🦋 MIRROR (2機左右対称)</button>
+        <button class="target-btn" id="tBtn_D1" onclick="setTarget('D1')">🔵 D1 (1号機のみ)</button>
+        <button class="target-btn" id="tBtn_D2" onclick="setTarget('D2')">🟠 D2 (2号機のみ)</button>
+      </div>
+
+      <div class="flight-grid">
+        <button class="btn btn-blue" onclick="sendFlightCmd('TAKEOFF')">TAKEOFF (80cm)</button>
+        <button class="btn btn-green" onclick="sendManeuver('NONE','LOITER')">LOITER (定点)</button>
+        <button class="btn btn-amber" onclick="sendFlightCmd('HOME')">HOME (原点復帰)</button>
+        <button class="btn btn-red" onclick="sendFlightCmd('LAND')">LAND (着陸)</button>
+        <button class="btn btn-black" onclick="sendFlightCmd('STOP')">STOP (介入停止)</button>
+        <button class="btn btn-red" onclick="sendFlightCmd('EMERGENCY_DISARM')">EMERGENCY</button>
+      </div>
+
+      <div class="maneuver-grid">
+        <button class="btn btn-blue" onclick="sendManeuver('ATT_CIRCLE','ATT_CIRCLE 1.0 8')">1. 真円旋回 (R1.0m / 8s)</button>
+        <button class="btn btn-blue" onclick="sendManeuver('SPIRAL','SPIRAL 1.0 8 60')">2. 螺旋上昇 (R1.0m / 8s / +60cm)</button>
+        <button class="btn btn-amber" onclick="sendSymmetricSpiral()">3. 🦋 2機ミラー螺旋 (D1右 / D2左)</button>
+        <button class="btn btn-green" onclick="sendManeuver('FULL_SHOW','CMD:SHOW')">4. ★ 2機フル自動ショー開始</button>
+      </div>
+
+      <div class="cmd-row">
+        <input type="text" id="cmdInput" placeholder="コマンド入力 (SPIRAL 1.0 8 60, MIRROR:SPIRAL 1.0 8 60, D1:HOME, STOP) [→]で前回入力" onkeydown="handleCmdKey(event)">
+        <button class="btn btn-blue" onclick="sendManualEntry()">SEND</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="right-col">
+    <div class="drone-cards">
+      <!-- Drone 1 Card -->
+      <div class="drone-card d1">
+        <div class="drone-title">
+          <span style="color:var(--d1-color);">DRONE #1</span>
+          <span id="d1_conn" style="font-size:11px; color:var(--text-muted);">OFFLINE</span>
+        </div>
+        <div class="kv-row"><span>ARM / MODE</span><span class="kv-val" id="d1_mode">DISARMED / STB</span></div>
+        <div class="kv-row"><span>ALTITUDE (LiDAR)</span><span class="kv-val" id="d1_alt" style="color:var(--d1-color); font-size:14px;">0.00 m</span></div>
+        <div class="kv-row"><span>POS (X, Y)</span><span class="kv-val" id="d1_pos">0.00, 0.00 m</span></div>
+        <div class="kv-row"><span>YAW / PITCH</span><span class="kv-val" id="d1_att">0° / 0.0°</span></div>
+        <div class="kv-row"><span>FLOW / RATE</span><span class="kv-val" id="d1_flow">Q:0 | 0.0Hz</span></div>
+        <div class="kv-row"><span>STATE</span><span class="kv-val" id="d1_over">NONE</span></div>
+      </div>
+
+      <!-- Drone 2 Card -->
+      <div class="drone-card d2">
+        <div class="drone-title">
+          <span style="color:var(--d2-color);">DRONE #2</span>
+          <span id="d2_conn" style="font-size:11px; color:var(--text-muted);">OFFLINE</span>
+        </div>
+        <div class="kv-row"><span>ARM / MODE</span><span class="kv-val" id="d2_mode">DISARMED / STB</span></div>
+        <div class="kv-row"><span>ALTITUDE (LiDAR)</span><span class="kv-val" id="d2_alt" style="color:var(--d2-color); font-size:14px;">0.00 m</span></div>
+        <div class="kv-row"><span>POS (X, Y)</span><span class="kv-val" id="d2_pos">0.00, 0.00 m</span></div>
+        <div class="kv-row"><span>YAW / PITCH</span><span class="kv-val" id="d2_att">0° / 0.0°</span></div>
+        <div class="kv-row"><span>FLOW / RATE</span><span class="kv-val" id="d2_flow">Q:0 | 0.0Hz</span></div>
+        <div class="kv-row"><span>STATE</span><span class="kv-val" id="d2_over">NONE</span></div>
+      </div>
+    </div>
+
+    <div class="log-panel">
+      <div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">DUAL TELEMETRY & COMMAND LOG</div>
+      <div id="logBox"></div>
+    </div>
+  </div>
+</main>
+
+<div style="position:fixed; bottom:14px; right:14px; z-index:900;">
+  <button id="btnToggleFullTrail" onclick="toggleFullTrailView()" style="background:rgba(15,23,42,0.88); color:#38bdf8; border:1px solid #38bdf8; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer;">
+    軌跡: 直近10秒
+  </button>
+</div>
+
+<script>
+const state = {
+  isHost: true,
+  connected: false,
+  demoMode: false,
+  view3D: true,
+  cmdTarget: "ALL", // "ALL", "MIRROR", "D1", "D2"
+  trailDurationSec: 10,
+  showAllTrailMode: false,
+  camAzimuth: -0.6,
+  camElevation: 0.55,
+  camZoom: 1.0,
+  isDragging: false,
+  lastX: 0,
+  lastY: 0,
+  drones: {
+    1: { posX: 0, posY: -1.0, posZ: 0, roll: 0, pitch: 0, yaw: 0, armed: false, flightMode: "STB", flowQuality: 0, overrideStr: "NONE", rateHz: 0, connected: false, trail: [], fullTrail: [] },
+    2: { posX: 0, posY: +1.0, posZ: 0, roll: 0, pitch: 0, yaw: 0, armed: false, flightMode: "STB", flowQuality: 0, overrideStr: "NONE", rateHz: 0, connected: false, trail: [], fullTrail: [] }
+  }
+};
+
+let ws = null;
+const CMD_HISTORY_KEY = "drone_dual_cmd_history";
+let cmdHistory = ["SPIRAL 1.0 8 60", "MIRROR:SPIRAL 1.0 8 60", "ATT_CIRCLE 1.0 8", "HOME", "TAKEOFF", "LAND"];
+try {
+  const s = localStorage.getItem(CMD_HISTORY_KEY);
+  if (s) cmdHistory = JSON.parse(s);
+} catch (e) {}
+let historyIndex = -1;
+
+function logMsg(msg, cls = "") {
+  const box = document.getElementById("logBox");
+  if (!box) return;
+  const t = new Date().toTimeString().split(" ")[0];
+  const div = document.createElement("div");
+  div.className = cls;
+  div.textContent = `[${t}] ${msg}`;
+  box.appendChild(div);
+  while (box.childNodes.length > 150) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function applyPrivilegeMode() {
+  const isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.protocol === "file:";
+  const effHost = state.isHost && isLocal;
+  const badge = document.getElementById("viewerBadge");
+  const btn = document.getElementById("btnToggleFullTrail");
+  if (!effHost) {
+    document.body.classList.add("viewer-mode");
+    if (badge) badge.style.display = "inline-block";
+    state.trailDurationSec = 5;
+    if (btn && !state.showAllTrailMode) btn.textContent = "軌跡: 直近5秒";
+  } else {
+    document.body.classList.remove("viewer-mode");
+    if (badge) badge.style.display = "none";
+    if (btn && !state.showAllTrailMode) btn.textContent = `軌跡: 直近${state.trailDurationSec}秒`;
+  }
+}
+
+function initWS() {
+  if (location.protocol === "file:") {
+    logMsg("スタンドアロン起動: [2機SIMULATOR] ボタンで2機同時動作を確認できます。", "log-show");
+    return;
+  }
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => logMsg("Dual-Drone WebSocket Connected.", "log-ok");
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "init_status") {
+        state.isHost = !!msg.is_host;
+        state.connected = !!msg.connected;
+        applyPrivilegeMode();
+        if (msg.drones) updateDronesFromBackend(msg.drones);
+      } else if (msg.type === "dual_telemetry") {
+        updateDronesFromBackend(msg.drones);
+      } else if (msg.type === "devices") {
+        const sel = document.getElementById("devSelect");
+        if (sel && msg.devices && msg.devices.length) {
+          sel.innerHTML = msg.devices.map(d => `<option value="${d}">${d}</option>`).join("");
+        }
+      } else if (msg.type === "ble_status") {
+        state.connected = !!msg.connected;
+        const b = document.getElementById("btnConnect");
+        if (b) b.textContent = state.connected ? "DISCONNECT" : "CONNECT";
+      } else if (msg.type === "log") {
+        logMsg(msg.text, msg.level || "");
+      }
+    } catch (e) {}
+  };
+  ws.onclose = () => setTimeout(initWS, 2000);
+}
+
+function sendWS(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
+function setTarget(t) {
+  state.cmdTarget = t;
+  ["ALL", "MIRROR", "D1", "D2"].forEach(k => {
+    const el = document.getElementById("tBtn_" + k);
+    if (!el) return;
+    el.className = "target-btn";
+    if (k === t) el.classList.add("active-" + k.toLowerCase());
+  });
+}
+
+function sendFlightCmd(cmd) {
+  logMsg(`[${state.cmdTarget}] CMD -> ${cmd}`, "log-show");
+  sendWS({ action: "command", cmd, target: state.cmdTarget });
+  if (state.demoMode) triggerDemoCmd(cmd, state.cmdTarget);
+}
+
+function sendManeuver(maneuverKey, cmd) {
+  const lbl = document.getElementById("lblActiveStatus");
+  if (lbl) lbl.textContent = `実行中 [${state.cmdTarget}]: ${cmd}`;
+  logMsg(`[${state.cmdTarget}] MANEUVER -> ${cmd}`, "log-show");
+  sendWS({ action: "command", cmd, target: state.cmdTarget, maneuver: maneuverKey });
+  if (state.demoMode) triggerDemoCmd(cmd, state.cmdTarget);
+}
+
+function sendSymmetricSpiral() {
+  setTarget("MIRROR");
+  sendManeuver("SPIRAL", "SPIRAL 1.0 8 60");
+}
+
+function handleCmdKey(e) {
+  const input = e.target;
+  if (e.key === "Enter") {
+    sendManualEntry();
+    return;
+  }
+  if (e.key === "ArrowRight" && (input.value === "" || input.selectionStart === input.value.length)) {
+    const val = input.value.trim().toUpperCase();
+    const match = val === "" ? cmdHistory[cmdHistory.length - 1] : [...cmdHistory].reverse().find(c => c.startsWith(val) && c !== val);
+    if (match) {
+      e.preventDefault();
+      input.value = match;
+    }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (historyIndex === -1) historyIndex = cmdHistory.length - 1;
+    else if (historyIndex > 0) historyIndex--;
+    if (cmdHistory[historyIndex]) input.value = cmdHistory[historyIndex];
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (historyIndex < cmdHistory.length - 1) {
+      historyIndex++;
+      input.value = cmdHistory[historyIndex];
+    } else {
+      historyIndex = -1;
+      input.value = "";
+    }
+  }
+}
+
+function sendManualEntry() {
+  const input = document.getElementById("cmdInput");
+  if (!input) return;
+  const cmd = input.value.trim().toUpperCase();
+  if (!cmd) return;
+  if (cmdHistory[cmdHistory.length - 1] !== cmd) {
+    cmdHistory.push(cmd);
+    try { localStorage.setItem(CMD_HISTORY_KEY, JSON.stringify(cmdHistory)); } catch (e) {}
+  }
+  historyIndex = -1;
+  sendManeuver("CUSTOM", cmd);
+  input.value = "";
+}
+
+function scanDevices() { sendWS({ action: "scan" }); }
+function toggleConnect() {
+  if (state.connected) sendWS({ action: "disconnect" });
+  else {
+    const sel = document.getElementById("devSelect");
+    sendWS({ action: "connect", device: sel ? sel.value : "COM3" });
+  }
+}
+function updateSpacing() {
+  const v = parseFloat(document.getElementById("spacingInput").value) || 2.0;
+  sendWS({ action: "set_stage_offset", spacing_m: v });
+  state.drones[1].posY = -v / 2.0;
+  state.drones[2].posY = +v / 2.0;
+}
+function resetOrigin() { sendWS({ action: "reset_origin" }); clearTrails(); }
+function clearTrails() {
+  [1, 2].forEach(id => { state.drones[id].trail = []; state.drones[id].fullTrail = []; });
+}
+function toggleViewMode() {
+  state.view3D = !state.view3D;
+  document.getElementById("btnViewMode").textContent = state.view3D ? "3D VIEW" : "2D TOP";
+}
+
+function toggleFullTrailView() {
+  const btn = document.getElementById("btnToggleFullTrail");
+  if (state.isHost) {
+    if (state.showAllTrailMode) {
+      state.showAllTrailMode = false;
+      state.trailDurationSec = 10;
+      if (btn) btn.textContent = "軌跡: 直近10秒";
+    } else if (state.trailDurationSec === 10) {
+      state.trailDurationSec = 3;
+      if (btn) btn.textContent = "軌跡: 直近3秒";
+    } else {
+      state.showAllTrailMode = true;
+      if (btn) btn.textContent = "軌跡: 全体表示";
+    }
+  } else {
+    state.showAllTrailMode = !state.showAllTrailMode;
+    if (btn) btn.textContent = state.showAllTrailMode ? "軌跡: 全体表示" : "軌跡: 直近5秒";
+  }
+}
+
+function recordDroneTrail(id, x, y, z) {
+  const d = state.drones[id];
+  const now = Date.now();
+  const n = d.fullTrail.length;
+  if (n === 0 || Math.hypot(x - d.fullTrail[n - 1].x, y - d.fullTrail[n - 1].y, z - d.fullTrail[n - 1].z) > 0.015) {
+    const pt = { x, y, z, t: now };
+    d.fullTrail.push(pt);
+    if (d.fullTrail.length > 3000) d.fullTrail.shift();
+    d.trail.push(pt);
+  }
+  if (!state.showAllTrailMode) {
+    const cutoff = now - state.trailDurationSec * 1000;
+    while (d.trail.length > 0 && d.trail[0].t < cutoff) d.trail.shift();
+  } else {
+    d.trail = [...d.fullTrail];
+  }
+}
+
+function updateDronesFromBackend(dronesObj) {
+  [1, 2].forEach(id => {
+    const src = dronesObj[String(id)];
+    if (!src) return;
+    const dst = state.drones[id];
+    dst.posX = src.pos_x;
+    dst.posY = src.pos_y;
+    dst.posZ = src.pos_z;
+    dst.roll = src.roll;
+    dst.pitch = src.pitch;
+    dst.yaw = src.yaw;
+    dst.armed = src.armed;
+    dst.flightMode = src.flight_mode;
+    dst.flowQuality = src.flow_quality;
+    dst.overrideStr = src.override_str || "NONE";
+    dst.rateHz = src.rate_hz || 0;
+    dst.connected = src.connected;
+    if (dst.armed) recordDroneTrail(id, dst.posX, dst.posY, dst.posZ);
+    renderDroneCard(id, dst);
+  });
+}
+
+function renderDroneCard(id, d) {
+  const p = "d" + id + "_";
+  const cEl = document.getElementById(p + "conn");
+  if (cEl) {
+    cEl.textContent = d.connected ? "ONLINE" : "OFFLINE";
+    cEl.style.color = d.connected ? "#4ade80" : "#94a3b8";
+  }
+  document.getElementById(p + "mode").textContent = `${d.armed ? "ARMED" : "DISARM"} / ${d.flightMode}`;
+  document.getElementById(p + "alt").textContent = `${d.posZ.toFixed(2)} m`;
+  document.getElementById(p + "pos").textContent = `${d.posX.toFixed(2)}, ${d.posY.toFixed(2)} m`;
+  document.getElementById(p + "att").textContent = `${(d.yaw * 180 / Math.PI).toFixed(0)}° / ${(d.pitch * 180 / Math.PI).toFixed(1)}°`;
+  document.getElementById(p + "flow").textContent = `Q:${d.flowQuality} | ${d.rateHz.toFixed(1)}Hz`;
+  const ov = document.getElementById(p + "over");
+  if (ov) {
+    ov.textContent = d.overrideStr.includes("OVERRIDE") ? "INTERVENED (赤点滅)" : d.overrideStr;
+    ov.style.color = d.overrideStr.includes("OVERRIDE") ? "#ef4444" : "#e2e8f0";
+  }
+}
+
+// --- 2-Drone Simulator ---
+let demoModeType = "SPIRAL_MIRROR";
+let demoStartMs = 0;
+function toggleDemo() {
+  state.demoMode = !state.demoMode;
+  const b = document.getElementById("btnDemo");
+  b.textContent = state.demoMode ? "2機SIMULATOR: ON" : "2機SIMULATOR: OFF";
+  b.className = state.demoMode ? "btn btn-green" : "btn btn-amber";
+  demoStartMs = performance.now();
+  [1, 2].forEach(id => {
+    state.drones[id].armed = state.demoMode;
+    state.drones[id].connected = state.demoMode;
+    state.drones[id].flightMode = "LOI";
+    state.drones[id].flowQuality = 68;
+    state.drones[id].rateHz = 10.0;
+  });
+}
+function triggerDemoCmd(cmd, target) {
+  demoStartMs = performance.now();
+  demoModeType = (target === "MIRROR" || cmd.includes("MIRROR")) ? "SPIRAL_MIRROR" : "SPIRAL_SYNC";
+}
+
+function stepDemo() {
+  if (!state.demoMode) return;
+  const t = (performance.now() - demoStartMs) / 1000.0;
+  const spacing = parseFloat(document.getElementById("spacingInput").value) || 2.0;
+  const period = 8.0;
+  const R = 1.0;
+  const phase = (t % period) / period;
+  const ang1 = phase * 2 * Math.PI;
+  const ang2 = demoModeType === "SPIRAL_MIRROR" ? -ang1 : ang1;
+
+  state.drones[1].posX = R * Math.sin(ang1);
+  state.drones[1].posY = -spacing / 2.0 + R * (1 - Math.cos(ang1)) * 0.5;
+  state.drones[1].posZ = 0.80 + 0.60 * phase;
+  state.drones[1].yaw = ang1;
+  state.drones[1].overrideStr = "SPIRAL";
+
+  state.drones[2].posX = R * Math.sin(Math.abs(ang2));
+  state.drones[2].posY = +spacing / 2.0 - R * (1 - Math.cos(ang2)) * 0.5;
+  state.drones[2].posZ = 0.80 + 0.60 * phase;
+  state.drones[2].yaw = ang2;
+  state.drones[2].overrideStr = "SPIRAL";
+
+  [1, 2].forEach(id => {
+    recordDroneTrail(id, state.drones[id].posX, state.drones[id].posY, state.drones[id].posZ);
+    renderDroneCard(id, state.drones[id]);
+  });
+}
+
+// --- 3D / 2D Dual Canvas Renderer ---
+const canvas = document.getElementById("arenaCanvas");
+const ctx = canvas.getContext("2d");
+
+canvas.addEventListener("mousedown", e => { state.isDragging = true; state.lastX = e.clientX; state.lastY = e.clientY; });
+window.addEventListener("mouseup", () => state.isDragging = false);
+window.addEventListener("mousemove", e => {
+  if (!state.isDragging || !state.view3D) return;
+  state.camAzimuth += (e.clientX - state.lastX) * 0.008;
+  state.camElevation = Math.max(0.15, Math.min(1.45, state.camElevation + (e.clientY - state.lastY) * 0.008));
+  state.lastX = e.clientX;
+  state.lastY = e.clientY;
+});
+
+function project3D(x, y, z, w, h) {
+  const scale = Math.min(w, h) * 0.16 * state.camZoom;
+  const cosA = Math.cos(state.camAzimuth), sinA = Math.sin(state.camAzimuth);
+  const cosE = Math.cos(state.camElevation), sinE = Math.sin(state.camElevation);
+  const rx = x * cosA - y * sinA;
+  const ry = x * sinA + y * cosA;
+  const sx = w * 0.5 + rx * scale;
+  const sy = h * 0.62 - (ry * sinE + (z - 0.5) * cosE) * scale;
+  return [sx, sy];
+}
+
+function drawArena() {
+  const w = canvas.width = canvas.clientWidth;
+  const h = canvas.height = canvas.clientHeight;
+  ctx.fillStyle = "#070b14";
+  ctx.fillRect(0, 0, w, h);
+
+  // Grid (-2.5m to +2.5m)
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 1;
+  for (let g = -2.5; g <= 2.5; g += 0.5) {
+    const [x1, y1] = project3D(g, -2.5, 0, w, h);
+    const [x2, y2] = project3D(g, +2.5, 0, w, h);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+    const [x3, y3] = project3D(-2.5, g, 0, w, h);
+    const [x4, y4] = project3D(+2.5, g, 0, w, h);
+    ctx.beginPath(); ctx.moveTo(x3, y3); ctx.lineTo(x4, y4); ctx.stroke();
+  }
+
+  const colors = { 1: "#38bdf8", 2: "#f59e0b" };
+  [1, 2].forEach(id => {
+    const d = state.drones[id];
+    const col = colors[id];
+
+    // Trail
+    if (d.trail.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      d.trail.forEach((pt, idx) => {
+        const [px, py] = project3D(pt.x, pt.y, pt.z, w, h);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Height Pillar & Shadow
+    const [gx, gy] = project3D(d.posX, d.posY, 0, w, h);
+    const [dx, dy] = project3D(d.posX, d.posY, d.posZ, w, h);
+    ctx.strokeStyle = "rgba(148,163,184,0.35)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(dx, dy); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Drone Body
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText(`D${id} (${d.posZ.toFixed(2)}m)`, dx + 12, dy - 6);
+  });
+}
+
+function renderLoop() {
+  stepDemo();
+  drawArena();
+  requestAnimationFrame(renderLoop);
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  applyPrivilegeMode();
+  initWS();
+  requestAnimationFrame(renderLoop);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+# ==============================================================================
+# NTM Drone Non-GPS Simulation Parameters — Low-Speed Trajectory Candidate
+# Hardware Profile: MicoAir405v2 FC + MATEKSYS 3901-L0X (PMW3901 + VL53L0X)
+# Condition B: Low Horizontal Speed & Acceleration for 50cm Micro-Movement
+# ==============================================================================
+
+# --- 1. GPS Deactivation ---
+GPS1_TYPE           0       # Disable primary GPS driver
+GPS2_TYPE           0       # Disable secondary GPS driver
+GPS_AUTO_SWITCH     0       # Disable automatic GPS switching
+SIM_GPS_DISABLE     1       # Disable SITL simulated GPS engine
+
+# --- 2. EKF3 Estimator & Source Selection ---
+EK3_ENABLE          1       # Enable EKF3 state estimator
+AHRS_EKF_TYPE       3       # Set primary AHRS to EKF3
+EK2_ENABLE          0       # Disable EKF2 to avoid redundancy
+EK3_SRC_OPTIONS     0       # Disable FuseAllVelocities (clean single-source fusion)
+
+# EKF3 Source 1 Configuration (GPS-denied Optical Flow + Barometer)
+EK3_SRC1_POSXY      0       # 0 = None (Non-GPS horizontal position dead-reckoned from optical flow)
+EK3_SRC1_VELXY      5       # 5 = Optical Flow for horizontal velocity
+EK3_SRC1_POSZ       2       # 2 = Rangefinder / LiDAR (Direct vertical reference in non-GPS arena)
+EK3_SRC1_VELZ       0       # 0 = None (Derived from Z position)
+EK3_SRC1_YAW        0       # 0 = None (Compass-free gyro yaw integration, matching 1009.param)
+COMPASS_ENABLE      0       # Disable compass (matching 1009.param)
+COMPASS_USE         0       # Disable compass (matching 1009.param)
+COMPASS_USE2        0       # Disable secondary compass
+COMPASS_USE3        0       # Disable tertiary compass
+EK3_RNG_USE_HGT     70      # Use rangefinder as primary height reference up to 70% of max range
+EK3_FLOW_I_GATE     500     # Flow innovation gate
+EK3_FLOW_M_NSE      0.25    # Flow measurement noise (matching 1009.param)
+EK3_FLOW_DELAY      10      # Flow measurement delay (matching 1009.param)
+EK3_FLOW_USE        1       # Enable optical flow in EKF3
+
+# --- 3. Optical Flow Sensor Configuration (PMW3901 Equivalent in SITL) ---
+SIM_FLOW_ENABLE     1       # Enable SITL simulated optical flow engine
+FLOW_TYPE           10      # SITL internal optical flow backend
+FLOW_FXSCALER       0       # SITL internal flow scale X (1.0x)
+FLOW_FYSCALER       0       # SITL internal flow scale Y (1.0x)
+FLOW_ORIENT_YAW     0       # SITL internal flow aligns directly with body frame
+FLOW_POS_X          0.00000 # Centered for SITL body frame
+FLOW_POS_Y          0.00000 # Centered for SITL body frame
+FLOW_POS_Z          0.00000 # Centered for SITL body frame
+SIM_FLOW_POS_X      0.00000 # Centered for SITL body frame
+SIM_FLOW_POS_Y      0.00000 # Centered for SITL body frame
+SIM_FLOW_POS_Z      0.00000 # Centered for SITL body frame
+SIM_FLOW_RND        0.0     # SITL optical flow noise (rad/s)
+AHRS_TRIM_X         0.000   # Pure level roll trim (zero lateral drift bias)
+AHRS_TRIM_Y         0.000   # Pure level pitch trim (zero longitudinal drift bias)
+
+# --- 4. Downward Rangefinder / LiDAR Configuration (VL53L0X Equivalent) ---
+RNGFND1_TYPE        100     # Downward rangefinder backend (MAVLink / SITL)
+RNGFND1_ORIENT      25      # Downward facing (ROTATION_PITCH_270 = 25)
+RNGFND1_MAX         3.50    # Maximum distance in meters (3.5 m indoor LiDAR range)
+RNGFND1_MIN         0.01    # Minimum distance in meters (0.01 m to avoid clipping at ground)
+RNGFND1_MAX_CM      350     # Legacy parameter format (350 cm)
+RNGFND1_MIN_CM      1       # Legacy parameter format (1 cm)
+RNGFND1_GNDCLEAR    4       # Ground clearance when resting on landing gear (cm)
+RNGFND_LANDING      1       # Enable downward rangefinder for landing touchdown flare
+
+# --- 5. Flight Modes (Matching Real Drone & 1014_1.param) ---
+FLTMODE1            0       # Stabilize (Manual rate + level)
+FLTMODE2            2       # AltHold (Baro/LiDAR altitude hold)
+FLTMODE3            2       # AltHold
+FLTMODE4            2       # AltHold
+FLTMODE5            5       # Loiter (Optical Flow Non-GPS position hold)
+FLTMODE6            5       # Loiter (Optical Flow Non-GPS position hold)
+
+# --- 6. Arming Checks & Pre-Arm Requirements ---
+ARMING_CHECK        0       # Allow non-GPS arming in SITL simulation
+
+# --- 7. Safety Failsafes & Watchdogs ---
+FS_EKF_ACTION       0       # 0 = Warn only during takeoff transient settling
+FS_EKF_THRESH       2.5     # Relaxed EKF variance threshold in simulation
+FS_EKF_FILT         5       # Filter spike persistence for 5s (matching 1009.param)
+FS_GCS_ENABLE       1       # 1 = Land on GCS telemetry connection loss
+FS_GCS_TIMEOUT      3.0     # GCS telemetry timeout in seconds
+DISARM_DELAY        10      # Auto-disarm 10 seconds if throttle not raised on ground
+WP_NAVALT_MIN       0.0     # Enable horizontal navigation from ground (SITL indoor)
+PILOT_TKOFF_ALT     80      # Takeoff altitude default in cm (0.80 m)
+TKOFF_SLEW_TIME     0.5     # Takeoff throttle slew time (quick clean liftoff)
+TKOFF_THR_MAX       0.9     # Takeoff max throttle limit (from 1009.param)
+ARMING_MAGTHRESH     0      # Disable mag field threshold check for custom indoor origins
+ARMING_SKIPCHK      -1      # Skip pre-arm bench checks in simulation
+PLND_ENABLED         0      # Disable precision landing beacon in indoor arena
+
+# --- 8. Propulsion & Motor Dynamics (T-Hobby F2203.5 2850KV + 5.1" Props) ---
+MOT_THST_HOVER      0.40    # Balanced hover throttle fraction for 277.4g weight with 1700 multiplier in SITL
+MOT_HOVER_LEARN     2       # Continuously refine and learn hover throttle
+MOT_SPIN_ARM        0.04    # Armed idle spin throttle
+MOT_SPIN_MIN        0.06    # Minimum flight spin throttle
+MOT_SPIN_MAX        0.95    # Maximum allowable spin throttle
+MOT_THST_EXPO       0.60    # Motor thrust curve exponent
+
+# --- 9. Attitude Controller PID Tuning (Synced with 1009.param) ---
+ATC_RAT_RLL_P       0.135   # Roll rate P gain (from 1009.param)
+ATC_RAT_RLL_I       0.135   # Roll rate I gain (from 1009.param)
+ATC_RAT_RLL_D       0.0036  # Roll rate D gain (from 1009.param)
+ATC_RAT_RLL_IMAX    0.50    # Maximum roll rate integrator anti-windup
+ATC_RAT_RLL_FLTD    20.0    # Roll D filter freq (Hz)
+ATC_RAT_RLL_FLTT    20.0    # Roll target filter freq (Hz)
+ATC_RAT_PIT_P       0.135   # Pitch rate P gain (from 1009.param)
+ATC_RAT_PIT_I       0.135   # Pitch rate I gain (from 1009.param)
+ATC_RAT_PIT_D       0.0036  # Pitch rate D gain (from 1009.param)
+ATC_RAT_PIT_IMAX    0.50    # Maximum pitch rate integrator anti-windup
+ATC_RAT_PIT_FLTD    20.0    # Pitch D filter freq (Hz)
+ATC_RAT_PIT_FLTT    20.0    # Pitch target filter freq (Hz)
+ATC_RAT_YAW_P       0.180   # Yaw rate P gain (from 1009.param)
+ATC_RAT_YAW_I       0.018   # Yaw rate I gain (from 1009.param)
+ATC_RAT_YAW_D       0.000   # Yaw rate D gain (from 1009.param)
+ATC_RAT_YAW_IMAX    0.50    # Maximum yaw rate integrator anti-windup
+ATC_RAT_YAW_FLTD    20.0    # Yaw D filter freq (Hz)
+ATC_RAT_YAW_FLTE    2.5     # Yaw error filter freq (Hz)
+ATC_RAT_YAW_FLTT    20.0    # Yaw target filter freq (Hz)
+ATC_ANG_RLL_P       4.5     # Roll angle P gain
+ATC_ANG_PIT_P       4.5     # Pitch angle P gain
+ATC_ANG_YAW_P       4.5     # Yaw angle P gain
+ATC_ACCEL_R_MAX     110000  # Max roll angular acceleration (deg/s/s)
+ATC_ACCEL_P_MAX     110000  # Max pitch angular acceleration (deg/s/s)
+ATC_ACCEL_Y_MAX     27000   # Max yaw angular acceleration (deg/s/s)
+
+# --- 10. Position & Vertical Controller Tuning ---
+PSC_POSZ_P          1.0     # Vertical position P gain
+PSC_VELZ_P          5.0     # Vertical velocity P gain
+PSC_ACCZ_P          0.25    # Vertical acceleration P gain
+PSC_ACCZ_I          0.50    # Vertical acceleration I gain
+PSC_ACCZ_D          0.0     # Vertical acceleration D gain
+WP_SPD_UP           0.80    # Controlled climb speed in m/s (smooth indoor takeoff)
+WP_ACC_Z            0.60    # Smooth vertical acceleration in m/s/s
+WPNAV_SPEED_UP      80      # Legacy parameter format (80 cm/s)
+WPNAV_ACCEL_Z       60      # Legacy parameter format (60 cm/s/s)
+
+# --- Controlled Low-Speed Navigation for 50cm Micro-Movement (Condition B) ---
+WPNAV_SPEED         25      # Max horizontal speed 25 cm/s (0.25 m/s, down from default 500 cm/s)
+WPNAV_ACCEL         40      # Horizontal acceleration 40 cm/s/s (0.40 m/s/s, down from default 250 cm/s/s)
+WPNAV_ACCEL_C       40      # Cornering acceleration 40 cm/s/s
+WPNAV_RADIUS        5       # 5 cm waypoint radius
+
+# --- Position Controller Gains (Gentle response for 50cm displacement) ---
+PSC_NE_POS_P        1.20    # Gentler position P gain (prevents velocity overshoot)
+PSC_NE_VEL_P        2.00    # Velocity feedback
+PSC_NE_VEL_I        0.50    # Controlled integrator
+PSC_NE_VEL_IMAX     0.50    # Integrator clamp
+PSC_NE_VEL_D        0.35    # Damped velocity derivative
+PSC_NE_JERK         3.0     # Smooth position trajectory jerk
+PSC_ANGLE_MAX       5.0     # Strict lean angle limit 5.0 deg (protects optical flow planar assumption)
+PSC_D_POS_P         1.0
+PSC_D_VEL_P         5.0
+PSC_D_ACC_P         0.25
+PSC_D_ACC_I         0.50
+PSC_D_ACC_IMAX      0.80
+PSC_D_JERK          5.0
+
+# --- Landing Descent Parameters ---
+LAND_SPEED          25      # Descent speed in cm/s during landing (smooth 25 cm/s)
+LAND_SPEED_HIGH     40      # Initial descent speed in cm/s above LAND_ALT_LOW
+LAND_ALT_LOW        60      # Altitude in cm to switch from high to low descent speed
+
+# --- Attitude Angle Limits & Loiter Smoothing (Strictly within +/-15.0 deg spec) ---
+ATC_ANGLE_MAX       14.0    # Strict lean angle limit (<= 15 deg)
+LOIT_ACC_MAX_M      0.40    # Controlled acceleration
+LOIT_BRK_ACC_M      0.60    # Controlled braking deceleration
+LOIT_BRK_JRK_M      2.5     # Smooth loiter jerk
+LOIT_SPEED_MS       0.25    # Low maximum speed cap (0.25 m/s)
+LOIT_BRK_DELAY      0.0     # Immediate zero-delay braking
+LOIT_ANG_MAX        8.0     # Maximum vehicle lean angle in LOITER mode (deg)
+
+# --- RC Neutral Trim Calibration for Simulation ---
+RC1_TRIM            1500    # Center roll neutral PWM (eliminates takeoff bank drift)
+RC2_TRIM            1500    # Center pitch neutral PWM
+RC3_TRIM            1500    # Center throttle neutral PWM
+RC4_TRIM            1500    # Center yaw neutral PWM
+RC1_DZ              30      # Deadzone
+RC2_DZ              30      # Deadzone
+RC3_DZ              30      # Deadzone
+RC4_DZ              30      # Deadzone

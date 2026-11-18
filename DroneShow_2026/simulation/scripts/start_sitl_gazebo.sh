@@ -49,6 +49,11 @@ export QT_QPA_PLATFORM=xcb
             RUN_SCRIPT="$*"
             break
             ;;
+        --params)
+            shift
+            CUSTOM_PARAM="$1"
+            shift
+            ;;
         --wait)
             WAIT_MODE=1
             shift
@@ -106,7 +111,15 @@ export QT_QPA_PLATFORM=xcb
 fi
 
 WORLD_FILE="${WORLDS_DIR}/ntm_indoor_world.sdf"
-PARAM_FILE="${CONFIG_DIR}/ntm_sitl_flow.param"
+if [[ -n "${CUSTOM_PARAM:-}" ]]; then
+    if [[ "${CUSTOM_PARAM}" != /* ]]; then
+        PARAM_FILE="${SIM_DIR}/${CUSTOM_PARAM}"
+    else
+        PARAM_FILE="${CUSTOM_PARAM}"
+    fi
+else
+    PARAM_FILE="${CONFIG_DIR}/ntm_sitl_flow.param"
+fi
 
 if [[ ! -f "${WORLD_FILE}" ]]; then
     echo "ERROR: World file not found at ${WORLD_FILE}"
