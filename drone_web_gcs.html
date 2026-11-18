@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0b0e14">
+  <title>NTM Drone Mobile Web GCS</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card-bg: #141a23;
+      --card-border: #222d3d;
+      --cyan: #00e5ff;
+      --green: #00e676;
+      --amber: #ffab00;
+      --red: #ff1744;
+      --magenta: #e040fb;
+      --text: #e6edf3;
+      --text-dim: #8b949e;
+      --font-mono: 'SF Mono', 'Segoe UI Mono', 'Courier New', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 24px;
+    }
+
+    /* Header */
+    header {
+      background: rgba(20, 26, 35, 0.85);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--card-border);
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand h1 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      background: linear-gradient(90deg, #00e5ff, #e040fb);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .badge {
+      font-size: 0.65rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #1f2937;
+      color: var(--cyan);
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .btn-connect {
+      background: #1f2937;
+      color: var(--text);
+      border: 1px solid var(--cyan);
+      padding: 8px 14px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s;
+    }
+    .btn-connect.connected {
+      background: rgba(0, 230, 118, 0.15);
+      border-color: var(--green);
+      color: var(--green);
+    }
+    .btn-connect .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--red);
+    }
+    .btn-connect.connected .status-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    /* Main Container */
+    main {
+      flex: 1;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 600px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+    }
+    .card-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--text-dim);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Telemetry HUD Grid */
+    .hud-container {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .hud-canvas-wrap {
+      width: 130px;
+      height: 130px;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 2px solid var(--card-border);
+      background: #000;
+      flex-shrink: 0;
+      box-shadow: inset 0 0 10px rgba(0,0,0,0.8);
+    }
+    #hudCanvas {
+      width: 100%;
+      height: 100%;
+    }
+
+    .telemetry-metrics {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .metric-box {
+      background: #0d1117;
+      border: 1px solid #1e2633;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .metric-label {
+      font-size: 0.65rem;
+      color: var(--text-dim);
+      font-weight: 600;
+    }
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-top: 2px;
+    }
+    .metric-unit {
+      font-size: 0.65rem;
+      color: var(--text-dim);
+      font-weight: 400;
+    }
+
+    /* Flight Action Buttons */
+    .action-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .btn-action {
+      padding: 14px 10px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.15s;
+    }
+    .btn-action:active {
+      transform: scale(0.96);
+    }
+    .btn-takeoff {
+      background: linear-gradient(135deg, #00b4d8, #0077b6);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(0, 180, 216, 0.35);
+    }
+    .btn-land {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(245, 158, 11, 0.35);
+    }
+    .btn-abort {
+      grid-column: span 2;
+      background: linear-gradient(135deg, #ef4444, #b91c1c);
+      color: #fff;
+      padding: 16px;
+      font-size: 1.05rem;
+      box-shadow: 0 4px 20px rgba(239, 68, 68, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    /* Gain Sliders */
+    .gain-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: #0d1117;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #1e2633;
+    }
+    .gain-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+    }
+    .gain-name {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #79c0ff;
+    }
+    .gain-val-display {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--green);
+    }
+    .gain-control-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .gain-btn-step {
+      width: 32px;
+      height: 32px;
+      background: #1f2937;
+      border: 1px solid #374151;
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 1.1rem;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .gain-btn-step:active {
+      background: #374151;
+    }
+    input[type=range] {
+      flex: 1;
+      height: 6px;
+      border-radius: 3px;
+      background: #222d3d;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+      cursor: pointer;
+    }
+
+    .gain-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .btn-apply-gains {
+      flex: 2;
+      background: #00e5ff;
+      color: #0b0e14;
+      font-weight: 700;
+      padding: 12px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-reset-gains {
+      flex: 1;
+      background: #1f2937;
+      color: var(--amber);
+      border: 1px solid var(--amber);
+      font-weight: 600;
+      padding: 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    /* LED Presets */
+    .led-palette {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+    }
+    .led-color-btn {
+      aspect-ratio: 1;
+      border-radius: 8px;
+      border: 2px solid rgba(255,255,255,0.15);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.7rem;
+      font-weight: bold;
+      color: #fff;
+      text-shadow: 0 1px 2px #000;
+      transition: transform 0.1s;
+    }
+    .led-color-btn:active {
+      transform: scale(0.9);
+    }
+
+    /* Toast Notification */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(100px);
+      background: rgba(13, 17, 23, 0.95);
+      border: 1px solid var(--cyan);
+      color: #fff;
+      padding: 10px 20px;
+      border-radius: 20px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      backdrop-filter: blur(8px);
+      transition: transform 0.3s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+      z-index: 999;
+      pointer-events: none;
+      box-shadow: 0 4px 15px rgba(0, 229, 255, 0.25);
+    }
+    #toast.show {
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <span>🛸</span>
+      <h1>NTM DRONE GCS</h1>
+      <span class="badge" id="rateBadge">0 Hz</span>
+    </div>
+    <button class="btn-connect" id="btnConnect" onclick="toggleBleConnection()">
+      <div class="status-dot"></div>
+      <span id="connectText">CONNECT</span>
+    </button>
+  </header>
+
+  <!-- Main Content -->
+  <main>
+
+    <!-- Telemetry & Artificial Horizon Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>Flight Telemetry & HUD</span>
+        <span id="flightModeBadge" class="badge">DISCONNECTED</span>
+      </div>
+      <div class="hud-container">
+        <!-- Attitude Horizon Canvas -->
+        <div class="hud-canvas-wrap">
+          <canvas id="hudCanvas" width="130" height="130"></canvas>
+        </div>
+        <!-- Numerical Metrics -->
+        <div class="telemetry-metrics">
+          <div class="metric-box">
+            <div class="metric-label">ALTITUDE</div>
+            <div class="metric-val" id="metricAlt">0.00 <span class="metric-unit">m</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">LIDAR</div>
+            <div class="metric-val" id="metricLidar">-- <span class="metric-unit">cm</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">FLOW QUAL</div>
+            <div class="metric-val" id="metricFlow">0 <span class="metric-unit">/255</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">ROLL / PITCH</div>
+            <div class="metric-val" style="font-size:0.85rem;" id="metricAtt">0.0° / 0.0°</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Flight Controls -->
+    <div class="card">
+      <div class="card-title">Flight Mission Control</div>
+      <div class="action-grid">
+        <button class="btn-action btn-takeoff" onclick="sendCommand('START')">
+          <span style="font-size:1.3rem;">🚀</span>
+          <span>AUTO TAKEOFF</span>
+        </button>
+        <button class="btn-action btn-land" onclick="sendCommand('LAND')">
+          <span style="font-size:1.3rem;">🛬</span>
+          <span>AUTO LAND</span>
+        </button>
+        <button class="btn-action btn-abort" onclick="triggerAbort()">
+          <span>⚠️ EMERGENCY ABORT (手動奪還)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- In-Flight PID Gain Tuning Card -->
+    <div class="card">
+      <div class="card-title">
+        <span>In-Flight Position Control Gains</span>
+        <span style="font-size:0.65rem; color:#00e676;">HOT-RELOAD ENABLED</span>
+      </div>
+
+      <!-- PSC_POSXY_P -->
+      <div class="gain-row">
+        <div class="gain-header">
+          <span class="gain-name">PSC_POSXY_P (位置Pゲイン)</span>
+          <span class="gain-val-display" id="valPosP">0.80</span>
+        </div>
+        <div class="gain-control-wrap">
+          <button class="gain-btn-step" onclick="stepGain('posP', -0.05)">-</button>
+          <input type="range" id="sliderPosP" min="0.40" max="2.00" step="0.05" value="0.80" oninput="updateGainDisplay('posP')">
+          <button class="gain-btn-step" onclick="stepGain('posP', 0.05)">+</button>
+        </div>
+      </div>
+
+      <!-- PSC_VELXY_P -->
+      <div class="gain-row">
+        <div class="gain-header">
+          <span class="gain-name">PSC_VELXY_P (速度Pゲイン)</span>
+          <span class="gain-val-display" id="valVelP">1.80</span>
+        </div>
+        <div class="gain-control-wrap">
+          <button class="gain-btn-step" onclick="stepGain('velP', -0.10)">-</button>
+          <input type="range" id="sliderVelP" min="0.80" max="3.50" step="0.10" value="1.80" oninput="updateGainDisplay('velP')">
+          <button class="gain-btn-step" onclick="stepGain('velP', 0.10)">+</button>
+        </div>
+      </div>
+
+      <!-- PSC_VELXY_D -->
+      <div class="gain-row">
+        <div class="gain-header">
+          <span class="gain-name">PSC_VELXY_D (速度Dゲイン/ダンピング)</span>
+          <span class="gain-val-display" id="valVelD">0.20</span>
+        </div>
+        <div class="gain-control-wrap">
+          <button class="gain-btn-step" onclick="stepGain('velD', -0.02)">-</button>
+          <input type="range" id="sliderVelD" min="0.05" max="0.50" step="0.02" value="0.20" oninput="updateGainDisplay('velD')">
+          <button class="gain-btn-step" onclick="stepGain('velD', 0.02)">+</button>
+        </div>
+      </div>
+
+      <!-- PSC_POSZ_P -->
+      <div class="gain-row">
+        <div class="gain-header">
+          <span class="gain-name">PSC_POSZ_P (高度Pゲイン)</span>
+          <span class="gain-val-display" id="valPosZ">1.00</span>
+        </div>
+        <div class="gain-control-wrap">
+          <button class="gain-btn-step" onclick="stepGain('posZ', -0.05)">-</button>
+          <input type="range" id="sliderPosZ" min="0.50" max="2.00" step="0.05" value="1.00" oninput="updateGainDisplay('posZ')">
+          <button class="gain-btn-step" onclick="stepGain('posZ', 0.05)">+</button>
+        </div>
+      </div>
+
+      <div class="gain-actions">
+        <button class="btn-apply-gains" onclick="applyAllGains()">⚡ APPLY ALL GAINS</button>
+        <button class="btn-reset-gains" onclick="resetDefaultGains()">RESET SAFE</button>
+      </div>
+    </div>
+
+    <!-- Real-time RGB LED Color Controls -->
+    <div class="card">
+      <div class="card-title">Drone RGB Lighting Control</div>
+      <div class="led-palette">
+        <button class="led-color-btn" style="background:#00e5ff;" onclick="setDroneLed(0, 229, 255)">CYAN</button>
+        <button class="led-color-btn" style="background:#ff9100;" onclick="setDroneLed(255, 145, 0)">AMBER</button>
+        <button class="led-color-btn" style="background:#e040fb;" onclick="setDroneLed(224, 64, 251)">PINK</button>
+        <button class="led-color-btn" style="background:#00e676;" onclick="setDroneLed(0, 230, 118)">GREEN</button>
+        <button class="led-color-btn" style="background:#ffffff; color:#000;" onclick="setDroneLed(255, 255, 255)">WHITE</button>
+        <button class="led-color-btn" style="background:#111; border-color:#444;" onclick="setDroneLed(0, 0, 0)">OFF</button>
+      </div>
+    </div>
+
+  </main>
+
+  <div id="toast">Connecting...</div>
+
+  <!-- JavaScript Application Logic -->
+  <script>
+    // Nordic UART Service UUIDs
+    const NUS_SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const NUS_RX_CHAR_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"; // Phone -> Drone
+    const NUS_TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"; // Drone -> Phone
+
+    let bleDevice = null;
+    let rxChar = null;
+    let txChar = null;
+
+    // Telemetry State
+    let rollRad = 0.0;
+    let pitchRad = 0.0;
+    let altitudeM = 0.0;
+    let distanceCm = 0;
+    let flowQuality = 0;
+    let flightMode = "DISCONNECTED";
+    let isArmed = false;
+
+    // Telemetry rate measurement
+    let packetCount = 0;
+    let lastFpsTime = Date.now();
+
+    // ----------------------------------------------------
+    // Web Bluetooth Connection
+    // ----------------------------------------------------
+    async function toggleBleConnection() {
+      if (bleDevice && bleDevice.gatt.connected) {
+        disconnectBle();
+        return;
+      }
+
+      try {
+        showToast("Scanning for Drone_XIAO_1...");
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "Drone" }, { name: "Drone_XIAO_1" }],
+          optionalServices: [NUS_SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+        showToast("Connecting to GATT Server...");
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(NUS_SERVICE_UUID);
+
+        rxChar = await service.getCharacteristic(NUS_RX_CHAR_UUID);
+        txChar = await service.getCharacteristic(NUS_TX_CHAR_UUID);
+
+        await txChar.startNotifications();
+        txChar.addEventListener('characteristicvaluechanged', onTelemetryReceived);
+
+        onConnected();
+      } catch (err) {
+        console.error("BLE Error:", err);
+        showToast("Connection failed: " + err.message);
+      }
+    }
+
+    function onConnected() {
+      document.getElementById('btnConnect').classList.add('connected');
+      document.getElementById('connectText').innerText = "DISCONNECT";
+      showToast("Connected to NTM Drone!");
+      if (navigator.vibrate) navigator.vibrate([50, 50, 100]);
+    }
+
+    function onDisconnected() {
+      document.getElementById('btnConnect').classList.remove('connected');
+      document.getElementById('connectText').innerText = "CONNECT";
+      document.getElementById('flightModeBadge').innerText = "DISCONNECTED";
+      document.getElementById('rateBadge').innerText = "0 Hz";
+      rxChar = null;
+      txChar = null;
+      showToast("Drone Disconnected");
+    }
+
+    function disconnectBle() {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+    }
+
+    // ----------------------------------------------------
+    // Telemetry Parser & HUD Rendering
+    // ----------------------------------------------------
+    const decoder = new TextDecoder('utf-8');
+    function onTelemetryReceived(event) {
+      const text = decoder.decode(event.target.value).trim();
+      packetCount++;
+
+      const now = Date.now();
+      if (now - lastFpsTime >= 1000) {
+        const hz = (packetCount / ((now - lastFpsTime) / 1000)).toFixed(1);
+        document.getElementById('rateBadge').innerText = `${hz} Hz`;
+        packetCount = 0;
+        lastFpsTime = now;
+      }
+
+      // Handle parameter ack: "PARAM,PSC_POSXY_P,1.200"
+      if (text.startsWith("PARAM,")) {
+        const parts = text.split(',');
+        showToast(`FC Updated: ${parts[1]} = ${parts[2]}`);
+        return;
+      }
+
+      // CSV Packet: timeMs, rollRad, pitchRad, yawRad, localX, localY, altitudeM, statePhase, isArmed, modeStr, failsafe, flowQuality, rejectReason
+      const parts = text.split(',');
+      if (parts.length >= 8) {
+        rollRad = parseFloat(parts[1]) || 0;
+        pitchRad = parseFloat(parts[2]) || 0;
+        altitudeM = parseFloat(parts[6]) || 0;
+
+        if (parts.length >= 12) {
+          isArmed = parseInt(parts[8]) === 1;
+          flightMode = parts[9] || "UNKNOWN";
+          flowQuality = parseInt(parts[11]) || 0;
+        }
+
+        updateUiElements();
+        drawHud();
+      }
+    }
+
+    function updateUiElements() {
+      document.getElementById('metricAlt').innerHTML = `${altitudeM.toFixed(2)} <span class="metric-unit">m</span>`;
+      document.getElementById('metricFlow').innerHTML = `${flowQuality} <span class="metric-unit">/255</span>`;
+      document.getElementById('metricFlow').style.color = flowQuality >= 35 ? "var(--green)" : "var(--red)";
+
+      const rollDeg = (rollRad * 57.3).toFixed(1);
+      const pitchDeg = (pitchRad * 57.3).toFixed(1);
+      document.getElementById('metricAtt').innerText = `${rollDeg}° / ${pitchDeg}°`;
+
+      const modeBadge = document.getElementById('flightModeBadge');
+      modeBadge.innerText = `${flightMode} ${isArmed ? '(ARMED)' : '(DISARMED)'}`;
+      modeBadge.style.color = isArmed ? "var(--green)" : "var(--amber)";
+    }
+
+    // Artificial Horizon Canvas Drawing
+    const canvas = document.getElementById('hudCanvas');
+    const ctx = canvas.getContext('2d');
+    function drawHud() {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-rollRad); // Roll rotation
+
+      const pxPerPitchDeg = 2.0;
+      const pitchOffset = pitchRad * 57.3 * pxPerPitchDeg;
+
+      // Sky
+      ctx.fillStyle = "#0284c7";
+      ctx.fillRect(-cx * 2, -cy * 2 + pitchOffset, cx * 4, cy * 2);
+
+      // Ground
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(-cx * 2, pitchOffset, cx * 4, cy * 2);
+
+      // Horizon Line
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-cx * 2, pitchOffset);
+      ctx.lineTo(cx * 2, pitchOffset);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Fixed Crosshairs (Center Reticle)
+      ctx.strokeStyle = "#00e5ff";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      // Left bar
+      ctx.moveTo(cx - 28, cy); ctx.lineTo(cx - 10, cy);
+      // Right bar
+      ctx.moveTo(cx + 10, cy); ctx.lineTo(cx + 28, cy);
+      // Center dot
+      ctx.arc(cx, cy, 3, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    drawHud();
+
+    // ----------------------------------------------------
+    // Command Transmitter
+    // ----------------------------------------------------
+    const encoder = new TextEncoder();
+    async function sendCommand(cmdStr) {
+      if (!rxChar) {
+        showToast("Not connected to drone!");
+        return;
+      }
+      try {
+        console.log("BLE Sending:", cmdStr);
+        await rxChar.writeValue(encoder.encode(cmdStr + "\n"));
+        showToast("Sent: " + cmdStr);
+        if (navigator.vibrate) navigator.vibrate(30);
+      } catch (err) {
+        showToast("Send failed: " + err.message);
+      }
+    }
+
+    function triggerAbort() {
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 200]);
+      sendCommand("ABORT");
+    }
+
+    // ----------------------------------------------------
+    // PID Gain Handlers
+    // ----------------------------------------------------
+    const gainSliders = {
+      posP: { id: "sliderPosP", display: "valPosP", param: "PSC_POSXY_P" },
+      velP: { id: "sliderVelP", display: "valVelP", param: "PSC_VELXY_P" },
+      velD: { id: "sliderVelD", display: "valVelD", param: "PSC_VELXY_D" },
+      posZ: { id: "sliderPosZ", display: "valPosZ", param: "PSC_POSZ_P" }
+    };
+
+    function updateGainDisplay(key) {
+      const g = gainSliders[key];
+      const val = parseFloat(document.getElementById(g.id).value).toFixed(2);
+      document.getElementById(g.display).innerText = val;
+    }
+
+    function stepGain(key, delta) {
+      const g = gainSliders[key];
+      const elem = document.getElementById(g.id);
+      let val = parseFloat(elem.value) + delta;
+      val = Math.max(parseFloat(elem.min), Math.min(parseFloat(elem.max), val));
+      elem.value = val.toFixed(2);
+      updateGainDisplay(key);
+      if (navigator.vibrate) navigator.vibrate(15);
+    }
+
+    async function applyAllGains() {
+      if (!rxChar) {
+        showToast("Connect to drone first!");
+        return;
+      }
+      for (const key of Object.keys(gainSliders)) {
+        const g = gainSliders[key];
+        const val = parseFloat(document.getElementById(g.id).value).toFixed(2);
+        const cmd = `SET_PARAM ${g.param} ${val}`;
+        await sendCommand(cmd);
+        await new Promise(r => setTimeout(r, 60)); // small delay between MAVLink commands
+      }
+      showToast("All gains applied to Flight Controller!");
+    }
+
+    function resetDefaultGains() {
+      document.getElementById('sliderPosP').value = 0.80;
+      document.getElementById('sliderVelP').value = 1.80;
+      document.getElementById('sliderVelD').value = 0.20;
+      document.getElementById('sliderPosZ').value = 1.00;
+      Object.keys(gainSliders).forEach(updateGainDisplay);
+      applyAllGains();
+      showToast("Reset to Safe Default Gains");
+    }
+
+    function setDroneLed(r, g, b) {
+      sendCommand(`LED ${r} ${g} ${b}`);
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.innerText = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+  </script>
+</body>
+</html>
