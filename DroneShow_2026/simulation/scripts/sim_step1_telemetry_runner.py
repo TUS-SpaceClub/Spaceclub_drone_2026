@@ -231,7 +231,7 @@ class Step1SimDrone:
             self.flow_quality = 38
 
 
-def run_simulation(duration_sec=25.0):
+def run_simulation(duration_sec=28.0):
     drone = Step1SimDrone()
     dt = 0.1  # 10 Hz telemetry rate
     steps = int(duration_sec / dt)

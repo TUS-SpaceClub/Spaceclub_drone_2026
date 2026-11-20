@@ -1,0 +1,1 @@
+Time,Armed,Mode,Rel_X_m,Rel_Y_m,Rel_Alt_m,Yaw_rad,Roll_rad,Pitch_rad,Raw_X,Raw_Y,FC_Time_ms,AGL_m,State,Pattern,Run_ID,Leg,Completed_Legs,Event,FC_Fresh,RC_Fresh,Sensors_Ready,Target_Rel_X_m,Target_Rel_Y_m,Target_Rel_Alt_m,Flight_ID,Baseline,Command_ID,Command_Result

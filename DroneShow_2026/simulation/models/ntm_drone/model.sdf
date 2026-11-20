@@ -644,7 +644,8 @@
 
       <!-- Frame conventions: change model and gazebo from XYZ to XY-Z coordinates -->
       <modelXYZToAirplaneXForwardZDown degrees="true">0 0 0 180 0 0</modelXYZToAirplaneXForwardZDown>
-      <gazeboXYZToNED degrees="true">0 0 0 180 0 90</gazeboXYZToNED>
+      <!-- Aligned to 0 deg yaw to eliminate 90-degree yaw cross-coupling in non-GPS compass-free SITL optical flow -->
+      <gazeboXYZToNED degrees="true">0 0 0 180 0 0</gazeboXYZToNED>
 
       <!-- Sensors -->
       <imuName>base_link::imu_sensor</imuName>

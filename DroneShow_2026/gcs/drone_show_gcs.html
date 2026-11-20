@@ -1,0 +1,2948 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Drone Show GCS</title>
+<style>
+  :root {
+    --bg-base: #0b0c0e;
+    --bg-panel: #121418;
+    --bg-box: #171a20;
+    --border: #262b35;
+    --border-light: #343b48;
+
+    /* 3-Color Button Palette: Black, Blue, Red */
+    --btn-black: #181b22;
+    --btn-black-border: #323946;
+    --btn-blue: #1d4ed8;
+    --btn-blue-border: #3b82f6;
+    --btn-red: #b91c1c;
+    --btn-red-border: #ef4444;
+
+    --text-main: #e2e8f0;
+    --text-sub: #8b95a5;
+    --accent-blue: #3b82f6;
+    --accent-red: #ef4444;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
+  }
+
+  body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background-color: var(--bg-base);
+    color: var(--text-main);
+    font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo', sans-serif;
+    display: grid;
+    grid-template-rows: 42px 1fr;
+  }
+
+  /* ================= HEADER ================= */
+  header {
+    background-color: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    height: 42px;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .logo-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-main);
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+
+  .conn-badge {
+    padding: 2px 7px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    font-family: Consolas, monospace;
+    background: #1a1113;
+    color: var(--accent-red);
+    border: 1px solid var(--btn-red);
+    white-space: nowrap;
+  }
+  .conn-badge.connected {
+    background: #10192b;
+    color: #60a5fa;
+    border-color: var(--btn-blue);
+  }
+  .conn-badge.demo {
+    background: #10192b;
+    color: #93c5fd;
+    border-color: var(--btn-blue);
+  }
+
+  .viewer-badge {
+    padding: 2px 8px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #181f2b;
+    color: #93c5fd;
+    border: 1px solid var(--btn-blue-border);
+    white-space: nowrap;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  select, input[type="text"] {
+    background: #0e1014;
+    color: var(--text-main);
+    border: 1px solid var(--border-light);
+    border-radius: 2px;
+    padding: 4px 8px;
+    font-size: 12px;
+    outline: none;
+  }
+
+  .btn {
+    border-radius: 2px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: background-color 0.1s;
+  }
+  .btn:hover { filter: brightness(1.12); }
+  .btn:active { filter: brightness(0.95); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .btn-black {
+    background-color: var(--btn-black);
+    border: 1px solid var(--btn-black-border);
+    color: var(--text-main);
+  }
+  .btn-blue {
+    background-color: var(--btn-blue);
+    border: 1px solid var(--btn-blue-border);
+    color: #ffffff;
+  }
+  .btn-red {
+    background-color: var(--btn-red);
+    border: 1px solid var(--btn-red-border);
+    color: #ffffff;
+  }
+
+  .demo-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--btn-black);
+    padding: 4px 9px;
+    border-radius: 2px;
+    border: 1px solid var(--btn-black-border);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-main);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .demo-toggle input {
+    accent-color: var(--btn-blue);
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+  }
+
+  /* ================= MAIN WORKSPACE (PC / IPAD LANDSCAPE) ================= */
+  main {
+    display: grid;
+    grid-template-columns: 58fr 42fr;
+    height: calc(100vh - 42px);
+    padding: 6px;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px;
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .left-panel {
+    grid-template-rows: 1fr auto;
+    gap: 6px;
+  }
+
+  .vis-container {
+    display: grid;
+    grid-template-columns: 58fr 42fr;
+    gap: 6px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .vis-box {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    gap: 5px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .vis-box-hud {
+    grid-template-rows: auto 1fr;
+  }
+
+  .vis-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .vis-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-main);
+    white-space: nowrap;
+  }
+
+  .vis-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .btn-xs {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .mode-switch {
+    display: inline-flex;
+    align-items: center;
+    background: #0c0e12;
+    border: 1px solid var(--btn-black-border);
+    border-radius: 2px;
+    padding: 1px;
+    cursor: pointer;
+    gap: 1px;
+  }
+  .sw-opt {
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 1px;
+    background: var(--btn-black);
+    color: var(--text-sub);
+    white-space: nowrap;
+  }
+  .sw-opt.active {
+    background: var(--btn-blue);
+    color: #ffffff;
+  }
+
+  .cam-presets {
+    display: none;
+    align-items: center;
+    gap: 3px;
+  }
+  .cam-presets.visible {
+    display: inline-flex;
+  }
+
+  .arena-next-banner {
+    min-height: 24px;
+    background: #0e1117;
+    border: 1px solid var(--border-light);
+    border-left: 3px solid var(--btn-blue);
+    border-radius: 2px;
+    padding: 2px 8px;
+    display: flex;
+    align-items: center;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-main);
+    line-height: 1.25;
+  }
+
+  .canvas-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 160px;
+    background: #080a0e;
+    border: 1px solid #20252e;
+    overflow: hidden;
+  }
+
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Bottom Controls inside Left Panel */
+  .ctrl-container {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .sec-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-sub);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .flight-btn-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .btn-flight {
+    height: 30px;
+    font-size: 11.5px;
+    padding: 0 4px;
+  }
+
+  .btn-full-show {
+    width: 100%;
+    height: 34px;
+    background-color: var(--btn-blue);
+    border: 1px solid var(--btn-blue-border);
+    border-radius: 2px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+    cursor: pointer;
+    padding: 0 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .btn-full-show:hover {
+    filter: brightness(1.12);
+  }
+
+  .maneuver-btn-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+
+  .btn-maneuver {
+    height: 30px;
+    font-size: 11.5px;
+    padding: 0 6px;
+  }
+
+  .active-status-bar {
+    height: 34px;
+    min-height: 34px;
+    max-height: 34px;
+    background: #0e1015;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 2px 8px;
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-sub);
+    overflow: hidden;
+  }
+
+  .cmd-input-row {
+    display: grid;
+    grid-template-columns: 1fr 68px;
+    gap: 4px;
+    height: 27px;
+  }
+  .cmd-input-row input {
+    width: 100%;
+    height: 27px;
+    font-family: Consolas, monospace;
+    font-size: 11.5px;
+  }
+
+  /* Right Panel */
+  .right-panel {
+    grid-template-rows: auto auto auto 1fr;
+    gap: 6px;
+  }
+
+  .alt-card {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .alt-top-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .alt-value {
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--text-main);
+    line-height: 1.05;
+    font-family: Consolas, 'Segoe UI', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .coords-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-main);
+    font-family: Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+
+  .stepper-card {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .stepper-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+
+  .step-pill {
+    background: #101217;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    min-height: 34px;
+    padding: 3px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.22;
+    color: var(--text-sub);
+    white-space: nowrap;
+  }
+  .step-pill small {
+    font-size: 9px;
+    font-weight: 400;
+    opacity: 0.85;
+    font-family: Consolas, monospace;
+  }
+  .step-pill.active {
+    background: var(--btn-blue);
+    border-color: var(--btn-blue-border);
+    color: #ffffff;
+  }
+  .step-pill.next-up {
+    background: #131c31;
+    border-color: var(--btn-blue-border);
+    color: #93c5fd;
+  }
+  .step-pill.done {
+    background: #0d0f13;
+    border-color: #1f242d;
+    color: #525b69;
+  }
+
+  .status-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .stat-box {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    height: 46px;
+    padding: 4px 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .stat-box.flow-alert {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: #ef4444;
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.75), inset 0 0 8px rgba(239, 68, 68, 0.35);
+  }
+
+  .stat-label {
+    font-size: 10px;
+    color: var(--text-sub);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .stat-val {
+    font-size: 13.5px;
+    font-weight: 700;
+    font-family: Consolas, 'Segoe UI', monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .log-card {
+    background: var(--bg-box);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    padding: 6px 8px;
+    display: grid;
+    grid-template-rows: 20px 1fr;
+    gap: 4px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .log-box {
+    background: #090b0e;
+    border: 1px solid #1f242d;
+    border-radius: 2px;
+    padding: 6px;
+    font-family: Consolas, 'Courier New', monospace;
+    font-size: 11.5px;
+    color: #cbd5e1;
+    overflow-y: auto;
+    line-height: 1.4;
+    user-select: text;
+  }
+  .log-entry { margin-bottom: 2px; word-break: break-all; }
+  .log-time { color: #64748b; }
+  .log-show { color: #93c5fd; font-weight: bold; }
+  .log-err { color: #f87171; font-weight: bold; }
+  .log-ok { color: #60a5fa; }
+
+  /* ================= RESPONSIVE: SMARTPHONE 3D POSITION MONITOR (width <= 768px) ================= */
+  @media (max-width: 768px) {
+    body {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      padding: 0;
+      margin: 0;
+    }
+
+    /* ユーザー指定非表示: header全体 (drone show gcs, connection状態表示, simulation等) */
+    header {
+      display: none !important;
+    }
+
+    /* ユーザー指定非表示: 待機中の連絡バナー */
+    .arena-next-banner {
+      display: none !important;
+    }
+
+    /* 不要な操作パネル・PC要素を完全非表示 */
+    .ctrl-container,
+    .vis-box-hud,
+    .right-panel {
+      display: none !important;
+    }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      height: 100%;
+      width: 100%;
+      padding: 3px;
+      margin: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+
+    .left-panel {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      height: 100%;
+      width: 100%;
+      padding: 0;
+      border: none;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    .vis-container {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      height: 100%;
+      width: 100%;
+      gap: 0;
+      overflow: hidden;
+    }
+
+    .vis-box {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      height: 100%;
+      width: 100%;
+      padding: 3px;
+      gap: 3px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      background: var(--bg-box);
+      overflow: hidden;
+    }
+
+    .vis-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: nowrap;
+      padding: 1px 2px;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .vis-title {
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .vis-controls {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-wrap: nowrap;
+    }
+
+    #btnResetOrigin,
+    #btnClearTrail {
+      display: none !important;
+    }
+
+    .btn-xs {
+      padding: 2px 5px;
+      font-size: 10px;
+    }
+
+    .canvas-wrap {
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+      width: 100%;
+      border: 1px solid #1c222c;
+      overflow: hidden;
+    }
+
+    /* スマホ専用ポジションバーは非表示 (軌跡・開演待機・宇宙クラブのみ残す) */
+    .mobile-pos-bar {
+      display: none !important;
+    }
+
+    .mobile-val-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .mobile-lbl {
+      font-size: 8.5px;
+      color: var(--text-sub);
+      white-space: nowrap;
+    }
+
+    .mobile-num {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .mobile-pos-bar {
+    display: none;
+  }
+
+  /* When locked as VIEWER (iPad / External Device) */
+  body.viewer-mode .ctrl-container {
+    display: none !important;
+  }
+  body.viewer-mode .header-right .btn-scan,
+  body.viewer-mode .header-right .btn-connect,
+  body.viewer-mode #deviceSelect {
+    display: none !important;
+  }
+
+  /* ================= SPACE CLUB PROMO MODAL ================= */
+  .modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    background: rgba(8, 11, 16, 0.88);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 16px;
+  }
+  .modal-overlay.active {
+    display: flex;
+  }
+
+  .promo-card {
+    background: #12161f;
+    border: 1px solid #2d3748;
+    border-top: 3px solid var(--btn-blue);
+    border-radius: 4px;
+    max-width: 440px;
+    width: 100%;
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    animation: fadeInModal 0.25s ease-out;
+  }
+  @keyframes fadeInModal {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .promo-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-blue);
+    letter-spacing: 0.8px;
+  }
+  .promo-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--text-main);
+    line-height: 1.3;
+  }
+  .promo-sub {
+    font-size: 13px;
+    color: var(--text-sub);
+    line-height: 1.5;
+  }
+  .promo-body {
+    background: #0d1016;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 12px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: #cbd5e1;
+  }
+  .promo-body ul {
+    margin: 6px 0 0 18px;
+    padding: 0;
+  }
+  .promo-body li {
+    margin-bottom: 4px;
+  }
+
+  .promo-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .btn-promo-main {
+    height: 38px;
+    background: var(--btn-blue);
+    border: 1px solid var(--btn-blue-border);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    border-radius: 3px;
+    cursor: pointer;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .btn-promo-sub {
+    height: 34px;
+    background: var(--btn-black);
+    border: 1px solid var(--btn-black-border);
+    color: var(--text-sub);
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 3px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+</style>
+</head>
+<body>
+
+  <!-- (旧 promoModal は showEndModal に統一済み) -->
+</style>
+</head>
+<body>
+
+  <!-- ================= HEADER ================= -->
+  <header>
+    <div class="header-left">
+      <div class="logo-title">DRONE SHOW GCS</div>
+      <div id="connBadge" class="conn-badge">DISCONNECTED</div>
+      <div id="viewerBadge" class="viewer-badge" style="display:none;">VIEW ONLY</div>
+    </div>
+
+    <div class="header-right">
+      <select id="deviceSelect" title="BLE Device">
+        <option value="Drone_XIAO_1">Drone_XIAO_1</option>
+      </select>
+      <button class="btn btn-black btn-scan" id="btnScan" onclick="scanBleDevices()">SCAN</button>
+      <button class="btn btn-blue btn-connect" id="btnConnect" onclick="toggleBleConnection()">CONNECT</button>
+
+      <label class="demo-toggle" id="demoToggleWrap">
+        <input type="checkbox" id="chkDemo" onchange="toggleDemoMode()">
+        <span>SIMULATOR</span>
+      </label>
+    </div>
+  </header>
+
+  <!-- ================= MAIN BODY ================= -->
+  <main>
+    <!-- LEFT PANEL (Arena & Controls) -->
+    <section class="panel left-panel">
+      <!-- Top: Arena + HUD -->
+      <div class="vis-container">
+        <!-- 1. 6m x 6m Flight Arena (3D & 2D) -->
+        <div class="vis-box">
+          <div class="vis-header">
+            <div class="vis-title" id="arenaHeaderTitle">3D ARENA</div>
+            <div class="vis-controls">
+              <div class="mode-switch">
+                <span class="sw-opt" id="swMode2D" onclick="set3DView(false)">2D</span>
+                <span class="sw-opt active" id="swMode3D" onclick="set3DView(true)">3D</span>
+              </div>
+              <div class="cam-presets visible" id="camPresets">
+                <button class="btn btn-xs btn-black" onclick="set3DCamera(0.0, 1.56)" title="真上から見下ろす">真上</button>
+                <button class="btn btn-xs btn-black" onclick="set3DCamera(-0.55, 0.55)" title="斜め上から俯瞰">俯瞰</button>
+                <button class="btn btn-xs btn-black" onclick="set3DCamera(0.0, 0.08)" title="真横から見る">側面</button>
+              </div>
+              <button class="btn btn-xs btn-blue" id="btnTogglePath" onclick="toggleTargetPath()">予定経路: ON</button>
+              <button class="btn btn-xs btn-black" id="btnResetOrigin" onclick="resetOrigin()">原点(0,0)</button>
+              <button class="btn btn-xs btn-black" id="btnClearTrail" onclick="clearTrail()">軌跡消去</button>
+            </div>
+          </div>
+
+          <div class="arena-next-banner" id="arenaNextBanner">
+            <span id="arenaBannerText">待機中: 離陸またはフルショー開始を選択してください</span>
+          </div>
+
+          <div class="canvas-wrap" id="arenaWrap">
+            <canvas id="arenaCanvas"></canvas>
+          </div>
+        </div>
+
+        <!-- 2. HUD & Vertical Plane (Y x Z) (Hidden on smartphone) -->
+        <div class="vis-box vis-box-hud">
+          <div class="vis-header">
+            <div class="vis-title">HUD / 垂直断面 (Y × Z)</div>
+          </div>
+          <div class="canvas-wrap" id="hudWrap">
+            <canvas id="hudCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom: Flight Control & Maneuvers (PC / Host Only) -->
+      <div class="ctrl-container" id="ctrlContainer">
+        <div class="sec-label">
+          <span>基本制御 (PCホスト限定)</span>
+          <span>プロポスティック操作時は手動優先</span>
+        </div>
+
+        <div class="flight-btn-grid">
+          <button class="btn btn-flight btn-blue" onclick="sendCmd('TAKEOFF')">TAKEOFF (80cm)</button>
+          <button class="btn btn-flight btn-blue" onclick="executeManeuver('NONE','LOITER')">LOITER (定点)</button>
+          <button class="btn btn-flight btn-red" onclick="sendCmd('LAND')">LAND (着陸)</button>
+          <button class="btn btn-flight btn-red" onclick="sendCmd('EMERGENCY_DISARM')">EMERGENCY</button>
+        </div>
+
+        <button class="btn-full-show" id="btnFullShow" onclick="executeManeuver('FULL_SHOW','CMD:SHOW')">
+          本番ドローンショー 離陸開始 (8.5秒同期: 離陸 → 円 → 螺旋 → 鉄琴 → 旋回×2 → 降下着陸)
+        </button>
+
+        <div class="maneuver-btn-grid">
+          <button class="btn btn-maneuver btn-black" id="btnM_ATT_CIRCLE" onclick="executeManeuver('ATT_CIRCLE','ATT_CIRCLE')">1. 円を描く (CIRCLE)</button>
+          <button class="btn btn-maneuver btn-black" id="btnM_SPIRAL" onclick="executeManeuver('SPIRAL','SPIRAL')">2. 上昇旋回する (SPIRAL)</button>
+          <button class="btn btn-maneuver btn-black" id="btnM_VERT_ELLIPSE" onclick="executeManeuver('VERT_ELLIPSE','VERT_ELLIPSE')">3. 楕円を垂直面で描く</button>
+          <button class="btn btn-maneuver btn-black" id="btnM_LEFT_RIGHT_1M" onclick="executeManeuver('LEFT_RIGHT_1M','LEFT_RIGHT_1M')">4. 左右に1m動く</button>
+          <button class="btn btn-maneuver btn-black" id="btnM_SEMICIRCLE_RT" onclick="executeManeuver('SEMICIRCLE_RT','SEMICIRCLE_RT')">5. 半円を描いて往復する</button>
+          <button class="btn btn-maneuver btn-red" id="btnM_NONE" onclick="executeManeuver('NONE','LOITER')">軌道停止 (ホバリング)</button>
+        </div>
+
+        <div class="active-status-bar" id="lblActiveManeuver">
+          選択中: 待機 / ホバリング (LOITER) — 現在位置・高度60cmでオプティカルフロー定点保持
+        </div>
+
+        <div class="cmd-input-row">
+          <input type="text" id="cmdInput" placeholder="コマンド入力 (SPIRAL 1.0 8 60, ATT_CIRCLE 1.0 8, STOP) [→]で前回復帰" onkeydown="handleCmdKey(event)">
+          <button class="btn btn-blue" onclick="sendManualEntry()">SEND</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL (Telemetry & Progress) -->
+    <section class="panel right-panel" id="rightPanel">
+      <!-- 1. Altitude & Position Card -->
+      <div class="alt-card">
+        <div class="alt-top-row">
+          <div>
+            <div style="font-size:10.5px; font-weight:700; color:var(--text-sub);">ALTITUDE (対地高度)</div>
+            <div class="alt-value" id="lblAltitude">0.00 m</div>
+          </div>
+          <div style="text-align:right;">
+            <div id="lblRate" style="font-size:11.5px; font-weight:700; color:var(--text-main); font-family:Consolas,monospace;">RATE: 0.0 Hz</div>
+            <div id="lblTargetAltInfo" style="font-size:11px; color:var(--text-sub); margin-top:3px;">目標高度: 0.60 m</div>
+          </div>
+        </div>
+        <div class="coords-row">
+          <span id="lblCoords">X: +0.00 m &nbsp;|&nbsp; Y: +0.00 m &nbsp;|&nbsp; Yaw: +0°</span>
+          <span id="lblAttitude">R: +0.0° P: +0.0°</span>
+        </div>
+      </div>
+
+      <!-- 2. Full Show Sequence Progress Bar -->
+      <div class="stepper-card">
+        <div class="sec-label">
+          <span>ショー進行ステップ</span>
+          <span style="display:flex; align-items:center; gap:10px;">
+            <span id="lblShowTimer" style="color:#38bdf8; font-family:Consolas,monospace; font-size:14.5px; font-weight:800;">0.00s / 121.03s</span>
+            <span id="lblShowPhaseTag" style="color:var(--text-main); font-family:Consolas,monospace;">STANDBY</span>
+          </span>
+        </div>
+        <div class="stepper-row">
+          <div class="step-pill" id="step_TAKEOFF">1. 離陸 (80cm)<small>8.52-16.70s (8.2s)</small></div>
+          <div class="step-pill" id="step_CIRCLE_1">2. 円旋回<small>16.70-33.06s (16.4s)</small></div>
+          <div class="step-pill" id="step_SPIRAL">3. らせん上昇<small>33.06-49.43s (16.4s)</small></div>
+          <div class="step-pill" id="step_GLOCK">4. 鉄琴ホバー<small>49.43-65.79s (16.4s)</small></div>
+          <div class="step-pill" id="step_CIRCLE_2">5. 演目①<small>65.79-82.15s (16.4s)</small></div>
+          <div class="step-pill" id="step_CW_8S">6. 時計回り<small>82.15-90.34s (8.2s)</small></div>
+          <div class="step-pill" id="step_CCW_8S">7. 反時計回り<small>90.34-98.52s (8.2s)</small></div>
+          <div class="step-pill" id="step_LANDING">8. 降下→着陸<small>98.52-120.03s (21.5s)</small></div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="width:100%; height:6px; background:#0e1014; border:1px solid var(--border-light); border-radius:3px; overflow:hidden;">
+            <div id="showProgressFill" style="width:0%; height:100%; background:linear-gradient(90deg, #38bdf8, #3b82f6); transition:width 0.1s linear;"></div>
+          </div>
+          <div id="lblNextCueCountdown" style="font-size:10.5px; color:var(--text-sub); margin-top:3px; text-align:right; font-family:Consolas,monospace;">
+            待機中 (SHOW押下で 8.52s から開始)
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Status 2x2 Cards -->
+      <div class="status-grid">
+        <div class="stat-box">
+          <div class="stat-label">ARM STATUS</div>
+          <div class="stat-val" id="cardArmed" style="color:var(--accent-red);">DISARMED</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">FLIGHT MODE</div>
+          <div class="stat-val" id="cardMode">STABILIZE</div>
+        </div>
+        <div class="stat-box" id="cardFlowBox">
+          <div class="stat-label">OPTICAL FLOW</div>
+          <div class="stat-val" id="cardFlow" style="color:var(--accent-red);">QUAL: 0 (NO LOCK)</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">RC OVERRIDE</div>
+          <div class="stat-val" id="cardOverride">NORMAL</div>
+        </div>
+      </div>
+
+      <!-- 4. Event Log Box -->
+      <div class="log-card">
+        <div class="sec-label">
+          <span>EVENT LOG</span>
+          <button class="btn btn-xs btn-black" onclick="document.getElementById('logBox').innerHTML=''">CLEAR</button>
+        </div>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+  </main>
+
+<script>
+// ============================================================================
+// 1. Precomputed Target Trajectories (181 points = 2° resolution)
+// ============================================================================
+function deg2rad(d) { return d * Math.PI / 180.0; }
+function rad2deg(r) { return r * 180.0 / Math.PI; }
+
+const MANEUVER_INFO = {
+  NONE: {
+    label: "待機 / ホバリング (LOITER)",
+    desc: "現在位置・高度60cmでオプティカルフロー定点保持",
+    color: "#94a3b8",
+    xy_points: [],
+    yz_points: []
+  },
+  ATT_CIRCLE: {
+    label: "1. 円を描く (360°旋回)",
+    desc: "高度60cm維持・半径0.7mの真円を描いて自律停止 (約10秒)",
+    color: "#3b82f6",
+    xy_points: Array.from({length: 181}, (_, i) => {
+      const r = deg2rad(i * 2);
+      return [0.70 * Math.sin(r), 0.70 * (1.0 - Math.cos(r)), 0.60];
+    }),
+    yz_points: Array.from({length: 91}, (_, i) => {
+      const r = deg2rad(i * 4);
+      return [0.70 * (1.0 - Math.cos(r)), 0.60];
+    })
+  },
+  SPIRAL: {
+    label: "2. 上昇旋回する (SPIRAL)",
+    desc: "半径0.7mで円を描きながら高度60cm→105cmへ螺旋上昇 (約10秒)",
+    color: "#3b82f6",
+    xy_points: Array.from({length: 181}, (_, i) => {
+      const d = i * 2;
+      const r = deg2rad(d);
+      return [0.70 * Math.sin(r), 0.70 * (1.0 - Math.cos(r)), 0.60 + 0.45 * (d / 360.0)];
+    }),
+    yz_points: Array.from({length: 91}, (_, i) => {
+      const d = i * 4;
+      const r = deg2rad(d);
+      return [0.70 * (1.0 - Math.cos(r)), 0.60 + 0.45 * (d / 360.0)];
+    })
+  },
+  VERT_ELLIPSE: {
+    label: "3. 楕円を垂直面で描く (VERT_ELLIPSE)",
+    desc: "正面の垂直面(左右Y×高度Z)で横幅1.2m×高さ40cmの楕円 (8秒)",
+    color: "#3b82f6",
+    xy_points: Array.from({length: 181}, (_, i) => {
+      const r = deg2rad(i * 2);
+      return [0.0, 0.60 * Math.sin(r), 0.65 + 0.20 * Math.cos(r)];
+    }),
+    yz_points: Array.from({length: 181}, (_, i) => {
+      const r = deg2rad(i * 2);
+      return [0.60 * Math.sin(r), 0.65 + 0.20 * Math.cos(r)];
+    })
+  },
+  LEFT_RIGHT_1M: {
+    label: "4. 左右に1m動く (LEFT_RIGHT_1M)",
+    desc: "高度60cmを維持し、右へ1.0m移動→1秒停止→左へ1.0m復帰 (7秒)",
+    color: "#3b82f6",
+    xy_points: [[0.0, 0.0, 0.60], [0.0, 1.0, 0.60], [0.0, 0.0, 0.60]],
+    yz_points: [[0.0, 0.60], [1.0, 0.60], [0.0, 0.60]]
+  },
+  SEMICIRCLE_RT: {
+    label: "5. 半円を描いて往復する (SEMICIRCLE_RT)",
+    desc: "半径0.7mの半円弧で前進(5秒)→1.5秒静止→逆半円弧で復帰 (12秒)",
+    color: "#3b82f6",
+    xy_points: [
+      ...Array.from({length: 91}, (_, i) => {
+        const r = deg2rad(i * 2);
+        return [0.70 * Math.sin(r), 0.70 * (1.0 - Math.cos(r)), 1.05];
+      }),
+      ...Array.from({length: 91}, (_, i) => {
+        const r = deg2rad(180 - i * 2);
+        return [0.70 * Math.sin(r), 0.70 * (1.0 - Math.cos(r)), 1.05];
+      })
+    ],
+    yz_points: Array.from({length: 91}, (_, i) => {
+      const r = deg2rad(i * 2);
+      return [0.70 * (1.0 - Math.cos(r)), 1.05];
+    })
+  },
+  FULL_SHOW: {
+    label: "本番ドローンショー (121.03秒 音楽同期)",
+    desc: "8.52s離陸(80cm) → 円旋回(16s) → らせん上昇(140cm) → 鉄琴ホバー → 演目①(16s) → 時計8s → 反時計8s → らせん降下・着陸",
+    color: "#3b82f6",
+    xy_points: [],
+    yz_points: []
+  }
+};
+MANEUVER_INFO.CIRCLE = MANEUVER_INFO.ATT_CIRCLE;
+
+const SHOW_PHASE_MAP = {
+  SHOW_WAIT: {
+    previewKey: "ATT_CIRCLE",
+    banner: "地上待機中 (0〜8.52s) | 8.52sで離陸開始",
+    color: "#3b82f6",
+    stepId: "step_TAKEOFF",
+    nextStepId: "step_CIRCLE_1"
+  },
+  SHOW_TAKEOFF: {
+    previewKey: "ATT_CIRCLE",
+    banner: "離陸上昇中 (8.52〜16.70s / 80cm) | 次: 円旋回 (16.36s)",
+    color: "#3b82f6",
+    stepId: "step_TAKEOFF",
+    nextStepId: "step_CIRCLE_1"
+  },
+  SHOW_HOVER_1: {
+    previewKey: "ATT_CIRCLE",
+    banner: "離陸後ホバリング (80cm) | 次: 16.70s 円旋回 (16.36s)",
+    color: "#3b82f6",
+    stepId: "step_TAKEOFF",
+    nextStepId: "step_CIRCLE_1"
+  },
+  SHOW_CIRCLE_1: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (16.70〜33.06s): 円旋回 (R=1.0m / 16.36s / 80cm)",
+    color: "#3b82f6",
+    stepId: "step_CIRCLE_1",
+    nextStepId: "step_SPIRAL"
+  },
+  SHOW_SPIRAL_UP: {
+    previewKey: "SPIRAL",
+    banner: "実行中 (33.06〜49.43s): らせん上昇 (80cm → 140cm / 16.37s)",
+    color: "#3b82f6",
+    stepId: "step_SPIRAL",
+    nextStepId: "step_GLOCK"
+  },
+  SHOW_GLOCK: {
+    previewKey: "NONE",
+    banner: "実行中 (49.43〜65.79s): 鉄琴パート静止ホバリング (140cm)",
+    color: "#3b82f6",
+    stepId: "step_GLOCK",
+    nextStepId: "step_CIRCLE_2"
+  },
+  SHOW_CIRCLE_2: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (65.79〜82.15s): 円旋回① / 演目パターン (16.36s / 140cm)",
+    color: "#3b82f6",
+    stepId: "step_CIRCLE_2",
+    nextStepId: "step_CW_8S"
+  },
+  SHOW_CW_8S: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (82.15〜90.335s): 8秒円旋回・時計回り (140cm)",
+    color: "#3b82f6",
+    stepId: "step_CW_8S",
+    nextStepId: "step_CCW_8S"
+  },
+  SHOW_CCW_8S: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (90.335〜98.52s): 8秒円旋回・反時計回り (140cm)",
+    color: "#3b82f6",
+    stepId: "step_CCW_8S",
+    nextStepId: "step_LANDING"
+  },
+  SHOW_SPIRAL_DN: {
+    previewKey: "SPIRAL",
+    banner: "実行中 (98.52〜114.88s): らせん降下 (140cm → 55cm / 16.36s)",
+    color: "#ef4444",
+    stepId: "step_LANDING",
+    nextStepId: null
+  },
+  SHOW_LANDING: {
+    previewKey: "NONE",
+    banner: "着陸降下中 (114.88〜120.03s) | 接地検知で自動DISARM",
+    color: "#ef4444",
+    stepId: "step_LANDING",
+    nextStepId: null
+  },
+  SHOW_COMPLETE: {
+    previewKey: "NONE",
+    banner: "ショーが終了しました (Touchdown & Disarmed)",
+    color: "#3b82f6",
+    stepId: "step_LANDING",
+    nextStepId: null
+  }
+};
+
+const STEP_ORDER = [
+  "step_TAKEOFF", "step_CIRCLE_1", "step_SPIRAL", "step_GLOCK",
+  "step_CIRCLE_2", "step_CW_8S", "step_CCW_8S", "step_LANDING"
+];
+
+const MANEUVER_BUTTON_IDS = [
+  "btnM_ATT_CIRCLE", "btnM_SPIRAL", "btnM_VERT_ELLIPSE",
+  "btnM_LEFT_RIGHT_1M", "btnM_SEMICIRCLE_RT"
+];
+
+// ============================================================================
+// 2. Application State
+// ============================================================================
+const isMobileClient = window.innerWidth <= 768;
+
+const state = {
+  connected: false,
+  demoMode: false,
+  isHost: true,         // true = PC (can control), false = iPad/Phone (View Only)
+  view3D: true,         // Default to 3D for engaging audience visualization!
+  showTargetPath: true,
+
+  roll: 0.0,
+  pitch: 0.0,
+  yaw: 0.0,
+  posX: 0.0,
+  posY: 0.0,
+  posZ: 0.0,
+
+  armed: false,
+  flightMode: "DISARMED",
+  failsafe: false,
+  flowQuality: 0,
+  overrideStr: "NORMAL",
+  rateHz: 0.0,
+
+  activeManeuver: "NONE",
+  maneuverStartX: 0.0,
+  maneuverStartY: 0.0,
+  maneuverStartYaw: 0.0,
+  demoStartMs: performance.now(),
+  showClockStartMs: null,
+
+  trail3D: [],
+  fullTrail3D: [],
+  trailDurationSec: 10,
+  _trailDurationCustomized: false,
+  _maneuverFinishTimer: null,
+  showAllTrailMode: false,
+  wasShowActive: false,
+  endModalShown: false,
+  vertHistory: [],
+
+  // 3D Camera Angles
+  camAzimuth: -0.55,
+  camElevation: 0.60,
+  camZoom: 1.0,
+  isDragging3D: false,
+  dragLastX: 0,
+  dragLastY: 0,
+  touchStartDist: 0
+};
+
+// ============================================================================
+// 3. Logging & WebSocket Communication (Host vs Viewer Authorization)
+// ============================================================================
+let ws = null;
+
+function logMsg(msg, cls = "") {
+  const box = document.getElementById("logBox");
+  if (!box) return;
+  const now = new Date();
+  const tStr = now.toTimeString().split(" ")[0] + "." + String(now.getMilliseconds()).padStart(3, "0").slice(0, 2);
+  const div = document.createElement("div");
+  div.className = "log-entry " + cls;
+  div.innerHTML = `<span class="log-time">[${tStr}]</span> ${msg}`;
+  box.appendChild(div);
+  while (box.childNodes.length > 200) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function initWebSocket() {
+  if (location.protocol === "file:") {
+    logMsg("スタンドアロンモード起動。SIMULATOR で動作確認できます。", "log-show");
+    return;
+  }
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.onopen = () => {
+    logMsg("バックエンドサーバー接続完了 (WebSocket Ready).", "log-ok");
+  };
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "init_status") {
+        state.isHost = !!msg.is_host;
+        state.connected = !!msg.connected;
+        applyPrivilegeMode();
+        updateConnectionBadge();
+      } else if (msg.type === "telemetry") {
+        applyBackendTelemetry(msg.data);
+      } else if (msg.type === "log") {
+        logMsg(msg.text, msg.level || "");
+      } else if (msg.type === "devices") {
+        updateDeviceList(msg.devices);
+      } else if (msg.type === "ble_status") {
+        state.connected = msg.connected;
+        updateConnectionBadge();
+      }
+    } catch (e) {}
+  };
+  ws.onclose = () => {
+    setTimeout(initWebSocket, 2000);
+  };
+}
+
+// Client privilege enforcement (Locks buttons for iPad / Mobile)
+function applyPrivilegeMode() {
+  const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  const effectiveHost = state.isHost && isLocalHost;
+
+  const viewerBadge = document.getElementById("viewerBadge");
+  const btnTrail = document.getElementById("btnToggleFullTrail");
+  if (!effectiveHost) {
+    document.body.classList.add("viewer-mode");
+    if (viewerBadge) {
+      viewerBadge.style.display = "inline-block";
+      viewerBadge.textContent = "VIEW ONLY (観覧モード)";
+    }
+    state.trailDurationSec = 5;
+    if (btnTrail && !state.showAllTrailMode) {
+      btnTrail.textContent = "軌跡: 直近5秒";
+    }
+    if (!state.wasShowActive && !state.endModalShown &&
+        !(state.overrideStr && state.overrideStr.startsWith("SHOW_")) &&
+        !state._standbyDismissed) {
+      openShowStandbyModal();
+    }
+  } else {
+    document.body.classList.remove("viewer-mode");
+    if (viewerBadge) viewerBadge.style.display = "none";
+    if (!state._trailDurationCustomized) {
+      state.trailDurationSec = 10;
+    }
+    if (btnTrail && !state.showAllTrailMode) {
+      btnTrail.textContent = `軌跡: 直近${state.trailDurationSec}秒`;
+    }
+  }
+}
+
+function sendBackendAction(payload) {
+  if (!state.isHost) return; // Prevent any action if viewing on client
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function applyBackendTelemetry(d) {
+  if (state.demoMode) return;
+  state.roll = d.roll;
+  state.pitch = d.pitch;
+  state.yaw = d.yaw;
+  state.posX = d.pos_x;
+  state.posY = d.pos_y;
+  state.posZ = d.pos_z;
+  state.armed = d.armed;
+  state.flightMode = d.flight_mode;
+  state.failsafe = d.failsafe;
+  state.flowQuality = d.flow_quality;
+  state.overrideStr = d.override_str || "NORMAL";
+  state.rateHz = d.rate_hz || 0.0;
+  state.connected = d.connected;
+
+  if (state.activeManeuver === "FULL_SHOW" && state._lastOverrideTag !== state.overrideStr) {
+    if (state.overrideStr.startsWith("SHOW_HOVER")) {
+      state.maneuverStartX = state.posX;
+      state.maneuverStartY = state.posY;
+      state.maneuverStartYaw = state.yaw;
+    }
+    state._lastOverrideTag = state.overrideStr;
+  }
+
+  // 旋回などの単独マニューバ終了時、機体側がNONE/NORMALに戻ったら3秒後にGUI表示を待機(NONE)へ自動復帰
+  if (state.activeManeuver !== "NONE" && state.activeManeuver !== "FULL_SHOW") {
+    if (state.overrideStr === "NONE" || state.overrideStr === "NORMAL") {
+      if (!state._maneuverFinishTimer) {
+        state._maneuverFinishTimer = setTimeout(() => {
+          if (state.overrideStr === "NONE" || state.overrideStr === "NORMAL") {
+            resetManeuverToNone();
+          }
+          state._maneuverFinishTimer = null;
+        }, 3000);
+      }
+    } else {
+      if (state._maneuverFinishTimer) {
+        clearTimeout(state._maneuverFinishTimer);
+        state._maneuverFinishTimer = null;
+      }
+    }
+  }
+
+  if (state.armed) {
+    if (state.overrideStr && state.overrideStr.startsWith("SHOW_")) {
+      if (state.activeManeuver !== "FULL_SHOW") {
+        state.activeManeuver = "FULL_SHOW";
+        updateManeuverButtonStyles();
+      }
+      if (state.showClockStartMs === null) {
+        state.showClockStartMs = performance.now() - 8520;
+      }
+      state.wasShowActive = true;
+      state.endModalShown = false;
+      state.showAllTrailMode = false;
+      closeShowStandbyModal(true);
+    }
+    if (state.posZ > 0.15) {
+      closeShowStandbyModal(true);
+    }
+    recordTrailPoint(state.posX, state.posY, state.posZ);
+  } else if (state.wasShowActive && !state.endModalShown) {
+    // ショー飛行後に着陸・Disarmしたら終了ページ（全体軌跡・宇宙クラブSNS）を表示
+    state.endModalShown = true;
+    state.wasShowActive = false;
+    openShowEndModal();
+  }
+  updateConnectionBadge();
+}
+
+function recordTrailPoint(x, y, z) {
+  const now = Date.now();
+  const nFull = state.fullTrail3D.length;
+  if (nFull === 0 || Math.hypot(x - state.fullTrail3D[nFull - 1].x, y - state.fullTrail3D[nFull - 1].y, z - state.fullTrail3D[nFull - 1].z) > 0.012) {
+    const pt = {x, y, z, t: now};
+    state.fullTrail3D.push(pt);
+    if (state.fullTrail3D.length > 3000) state.fullTrail3D.shift();
+    if (!state.showAllTrailMode) {
+      state.trail3D.push(pt);
+    }
+  }
+  if (!state.showAllTrailMode) {
+    // ホスト(操縦者): 10秒(または3秒)、観覧者(お客さん): 5秒で軌跡を切る
+    const durSec = state.trailDurationSec || (state.isHost ? 10 : 5);
+    const cutoff = now - (durSec * 1000);
+    while (state.trail3D.length > 0 && state.trail3D[0].t < cutoff) {
+      state.trail3D.shift();
+    }
+  }
+  state.vertHistory.push({y, z});
+  if (state.vertHistory.length > 400) state.vertHistory.shift();
+}
+
+// ============================================================================
+// 4. User Controls & Maneuver Execution
+// ============================================================================
+function updateConnectionBadge() {
+  const badge = document.getElementById("connBadge");
+  const btn = document.getElementById("btnConnect");
+  if (state.demoMode) {
+    badge.className = "conn-badge demo";
+    badge.textContent = "SIMULATOR ACTIVE";
+  } else if (state.connected) {
+    badge.className = "conn-badge connected";
+    badge.textContent = `CONNECTED: ${document.getElementById("deviceSelect").value}`;
+    if (btn) {
+      btn.textContent = "DISCONNECT";
+      btn.className = "btn btn-red btn-connect";
+    }
+  } else {
+    badge.className = "conn-badge";
+    badge.textContent = "DISCONNECTED";
+    if (btn) {
+      btn.textContent = "CONNECT";
+      btn.className = "btn btn-blue btn-connect";
+    }
+  }
+}
+
+function scanBleDevices() {
+  if (!state.isHost) return;
+  logMsg("BLE デバイススキャン開始 (4.0秒)...");
+  sendBackendAction({action: "scan"});
+}
+
+function updateDeviceList(devices) {
+  const sel = document.getElementById("deviceSelect");
+  if (!sel) return;
+  sel.innerHTML = "";
+  devices.forEach(d => {
+    const opt = document.createElement("option");
+    opt.value = d;
+    opt.textContent = d;
+    sel.appendChild(opt);
+  });
+  logMsg(`スキャン完了: ${devices.join(", ")}`, "log-ok");
+}
+
+function toggleBleConnection() {
+  if (!state.isHost) return;
+  const dev = document.getElementById("deviceSelect").value;
+  if (state.connected) {
+    sendBackendAction({action: "disconnect"});
+  } else {
+    logMsg(`${dev} へ接続試行中...`);
+    sendBackendAction({action: "connect", device: dev});
+  }
+}
+
+function toggleDemoMode() {
+  state.demoMode = document.getElementById("chkDemo").checked;
+  if (state.demoMode) {
+    state.armed = true;
+    state.flightMode = "LOI";
+    state.flowQuality = 92;
+    state.posZ = 0.60;
+    state.rateHz = 20.0;
+    state.demoStartMs = performance.now();
+    logMsg("SIMULATOR ON: 3Dプレビュー開始。", "log-show");
+  } else {
+    state.armed = false;
+    state.flightMode = "STB";
+    state.overrideStr = "NORMAL";
+    logMsg("SIMULATOR OFF.");
+  }
+  updateConnectionBadge();
+}
+
+function set3DView(enable3D) {
+  state.view3D = enable3D;
+  const sw2D = document.getElementById("swMode2D");
+  const sw3D = document.getElementById("swMode3D");
+  const presets = document.getElementById("camPresets");
+  const title = document.getElementById("arenaHeaderTitle");
+  if (state.view3D) {
+    sw2D.className = "sw-opt";
+    sw3D.className = "sw-opt active";
+    presets.classList.add("visible");
+    title.textContent = "3D ARENA";
+  } else {
+    sw2D.className = "sw-opt active";
+    sw3D.className = "sw-opt";
+    presets.classList.remove("visible");
+    title.textContent = "FLIGHT ARENA (6m × 6m)";
+  }
+}
+
+function set3DCamera(azim, elev) {
+  state.camAzimuth = azim;
+  state.camElevation = elev;
+}
+
+function toggleTargetPath() {
+  state.showTargetPath = !state.showTargetPath;
+  const btn = document.getElementById("btnTogglePath");
+  if (state.showTargetPath) {
+    btn.textContent = "予定経路: ON";
+    btn.className = "btn btn-xs btn-blue";
+  } else {
+    btn.textContent = "予定経路: OFF";
+    btn.className = "btn btn-xs btn-black";
+  }
+}
+
+function resetOrigin() {
+  if (!state.isHost) return;
+  state.posX = 0.0;
+  state.posY = 0.0;
+  state.maneuverStartX = 0.0;
+  state.maneuverStartY = 0.0;
+  state.trail3D = [];
+  state.vertHistory = [];
+  sendBackendAction({action: "reset_origin"});
+  logMsg("現在位置を原点 (0, 0) にリセットしました。");
+}
+
+function clearTrail() {
+  state.trail3D = [];
+  state.vertHistory = [];
+  logMsg("飛行軌跡を消去しました。");
+}
+
+function resetManeuverToNone() {
+  state.activeManeuver = "NONE";
+  updateManeuverButtonStyles();
+  const lbl = document.getElementById("lblActiveManeuver");
+  if (lbl) {
+    lbl.textContent = `選択中: ${MANEUVER_INFO.NONE.label} — ${MANEUVER_INFO.NONE.desc}`;
+    lbl.style.color = "#8b95a5";
+  }
+}
+
+function updateManeuverButtonStyles() {
+  MANEUVER_BUTTON_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const key = id.replace("btnM_", "");
+    if (state.activeManeuver === key) {
+      el.className = "btn btn-maneuver btn-blue";
+    } else {
+      el.className = "btn btn-maneuver btn-black";
+    }
+  });
+}
+
+function executeManeuver(maneuverKey, bleCmd) {
+  if (!state.isHost) return;
+  if (state._maneuverFinishTimer) {
+    clearTimeout(state._maneuverFinishTimer);
+    state._maneuverFinishTimer = null;
+  }
+  state.activeManeuver = maneuverKey;
+  state.maneuverStartX = state.posX;
+  state.maneuverStartY = state.posY;
+  state.maneuverStartYaw = state.yaw;
+  state.demoStartMs = performance.now();
+  state.showClockStartMs = (maneuverKey === "FULL_SHOW") ? (performance.now() - 8520) : null;
+
+  updateManeuverButtonStyles();
+
+  const info = MANEUVER_INFO[maneuverKey] || MANEUVER_INFO.NONE;
+  const lbl = document.getElementById("lblActiveManeuver");
+  if (lbl) {
+    lbl.textContent = `実行中: ${info.label} — ${info.desc}`;
+    lbl.style.color = maneuverKey === "NONE" ? "#8b95a5" : "#e2e8f0";
+  }
+
+  sendCmd(bleCmd, maneuverKey);
+}
+
+function sendCmd(cmdStr, maneuverKey = null) {
+  if (!state.isHost) return;
+  logMsg(`CMD: ${cmdStr}`, cmdStr.includes("SHOW") ? "log-show" : "");
+  sendBackendAction({action: "command", cmd: cmdStr, maneuver: maneuverKey || state.activeManeuver});
+
+  if (state.demoMode) {
+    if (cmdStr === "TAKEOFF") {
+      state.armed = true;
+      state.flightMode = "LOI";
+      state.posZ = 0.60;
+      state.activeManeuver = "NONE";
+      updateManeuverButtonStyles();
+    } else if (cmdStr === "LAND" || cmdStr === "EMERGENCY_DISARM") {
+      state.armed = false;
+      state.flightMode = "LND";
+      state.posZ = 0.0;
+      state.activeManeuver = "NONE";
+      state.overrideStr = "NORMAL";
+      updateManeuverButtonStyles();
+    }
+  }
+}
+
+const CMD_HISTORY_KEY = "drone_cmd_history";
+let cmdHistory = [];
+try {
+  const saved = localStorage.getItem(CMD_HISTORY_KEY);
+  if (saved) cmdHistory = JSON.parse(saved);
+} catch (e) {
+  cmdHistory = [];
+}
+if (!Array.isArray(cmdHistory) || cmdHistory.length === 0) {
+  cmdHistory = [
+    "SPIRAL 1.3 22.5 60",
+    "ATT_CIRCLE 1.3 22.5",
+    "TAKEOFF",
+    "LOITER",
+    "LAND"
+  ];
+}
+let historyIndex = -1;
+let currentDraft = "";
+
+function handleCmdKey(e) {
+  const input = e.target;
+
+  if (e.key === "Enter") {
+    sendManualEntry();
+    return;
+  }
+
+  // → (ArrowRight): 前回のコマンドまたは入力プレフィックスに一致する履歴を自動入力
+  if (e.key === "ArrowRight") {
+    const isAtEnd = (input.selectionStart === input.value.length);
+    if (input.value === "" || isAtEnd) {
+      if (cmdHistory.length > 0) {
+        const val = input.value.trim().toUpperCase();
+        if (val === "") {
+          // 入力欄が空なら直前のコマンドをそのまま入力
+          e.preventDefault();
+          input.value = cmdHistory[cmdHistory.length - 1];
+          input.selectionStart = input.selectionEnd = input.value.length;
+        } else {
+          // 一致する直近の履歴を探してオートコンプリート
+          const match = [...cmdHistory].reverse().find(c => c.startsWith(val) && c !== val);
+          if (match) {
+            e.preventDefault();
+            input.value = match;
+            input.selectionStart = input.selectionEnd = input.value.length;
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  // ↑ (ArrowUp): 過去の履歴を遡る (CLI / bashスタイル)
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (cmdHistory.length === 0) return;
+    if (historyIndex === -1) {
+      currentDraft = input.value;
+      historyIndex = cmdHistory.length - 1;
+    } else if (historyIndex > 0) {
+      historyIndex--;
+    }
+    input.value = cmdHistory[historyIndex];
+    input.selectionStart = input.selectionEnd = input.value.length;
+    return;
+  }
+
+  // ↓ (ArrowDown): 新しい履歴へ戻る
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (historyIndex === -1) return;
+    if (historyIndex < cmdHistory.length - 1) {
+      historyIndex++;
+      input.value = cmdHistory[historyIndex];
+    } else {
+      historyIndex = -1;
+      input.value = currentDraft;
+    }
+    input.selectionStart = input.selectionEnd = input.value.length;
+    return;
+  }
+}
+
+function sendManualEntry() {
+  if (!state.isHost) return;
+  const input = document.getElementById("cmdInput");
+  if (!input) return;
+  const cmd = input.value.trim().toUpperCase();
+  if (!cmd) return;
+
+  // 履歴に追加 (直前と同じでなければ追加、最大50件保存)
+  if (cmdHistory.length === 0 || cmdHistory[cmdHistory.length - 1] !== cmd) {
+    cmdHistory.push(cmd);
+    if (cmdHistory.length > 50) cmdHistory.shift();
+    try {
+      localStorage.setItem(CMD_HISTORY_KEY, JSON.stringify(cmdHistory));
+    } catch (e) {}
+  }
+  historyIndex = -1;
+  currentDraft = "";
+
+  const first = cmd.split(/\s+/)[0];
+  if (["SHOW", "FULL_SHOW", "CMD:SHOW", "START_SHOW"].includes(first)) {
+    executeManeuver("FULL_SHOW", "CMD:SHOW");
+  } else if (first === "CIRCLE" || first.startsWith("ATT_CIRCLE")) {
+    executeManeuver("ATT_CIRCLE", cmd === "CIRCLE" ? "ATT_CIRCLE" : cmd);
+  } else if (first.startsWith("SPIRAL")) {
+    executeManeuver("SPIRAL", cmd);
+  } else if (first.startsWith("SEMICIRCLE")) {
+    executeManeuver("SEMICIRCLE_RT", cmd);
+  } else if (MANEUVER_INFO[first]) {
+    executeManeuver(first, cmd);
+  } else {
+    sendCmd(cmd);
+  }
+  input.value = "";
+}
+
+// ============================================================================
+// 5. Dynamic Next-Action Resolver
+// ============================================================================
+function getEffectivePreview() {
+  if (state.activeManeuver === "FULL_SHOW") {
+    const tag = state.overrideStr;
+    const cfg = SHOW_PHASE_MAP[tag] || SHOW_PHASE_MAP.SHOW_TAKEOFF;
+    const mInfo = MANEUVER_INFO[cfg.previewKey] || MANEUVER_INFO.NONE;
+    return {
+      key: cfg.previewKey,
+      info: mInfo,
+      banner: cfg.banner,
+      color: cfg.color,
+      stepId: cfg.stepId,
+      nextStepId: cfg.nextStepId
+    };
+  } else {
+    const mInfo = MANEUVER_INFO[state.activeManeuver] || MANEUVER_INFO.NONE;
+    const banner = state.activeManeuver === "NONE"
+      ? "待機中: アクションを選択すると予定経路が表示されます"
+      : `実行中: ${mInfo.label}`;
+    return {
+      key: state.activeManeuver,
+      info: mInfo,
+      banner: banner,
+      color: mInfo.color || "#3b82f6",
+      stepId: null,
+      nextStepId: null
+    };
+  }
+}
+
+// ============================================================================
+// 6. Demo Simulator Motion Engine
+// ============================================================================
+function updateDemoSimulation(nowMs) {
+  const elapsed = (nowMs - state.demoStartMs) / 1000.0;
+  const m = state.activeManeuver;
+
+  if (m === "FULL_SHOW") {
+    const t = 8.52 + (elapsed % 112.51); // 8.52s離陸スタート 〜 121.03s
+    if (t < 13.5) {
+      const u = (t - 8.52) / (13.5 - 8.52);
+      state.posX = 0.0; state.posY = 0.0; state.posZ = u * 0.80;
+      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
+      state.flightMode = "ALT"; state.overrideStr = "SHOW_TAKEOFF";
+    } else if (t < 16.70) {
+      state.posX = 0.0; state.posY = 0.0; state.posZ = 0.80;
+      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
+      state.flightMode = "LOI"; state.overrideStr = "SHOW_HOVER_1";
+      state.maneuverStartX = 0.0; state.maneuverStartY = 0.0; state.maneuverStartYaw = 0.0;
+    } else if (t < 33.06) {
+      const th = (2.0 * Math.PI / 16.36) * (t - 16.70);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 0.80;
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CIRCLE_1";
+    } else if (t < 49.43) {
+      const ts = t - 33.06;
+      const th = (2.0 * Math.PI / 16.37) * ts;
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 0.80 + 0.60 * (ts / 16.37);
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "SPI"; state.overrideStr = "SHOW_SPIRAL_UP";
+    } else if (t < 65.79) {
+      state.posX = 0.0; state.posY = 0.0; state.posZ = 1.40;
+      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
+      state.flightMode = "LOI"; state.overrideStr = "SHOW_GLOCK";
+    } else if (t < 82.15) {
+      const th = (2.0 * Math.PI / 16.36) * (t - 65.79);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CIRCLE_2";
+    } else if (t < 90.335) {
+      const th = (2.0 * Math.PI / 8.185) * (t - 82.15);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.05 * Math.sin(th); state.pitch = -0.04; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CW_8S";
+    } else if (t < 98.52) {
+      const th = -(2.0 * Math.PI / 8.185) * (t - 90.335);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.05 * Math.sin(th); state.pitch = -0.04; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CCW_8S";
+    } else if (t < 114.88) {
+      const ts = t - 98.52;
+      const th = (2.0 * Math.PI / 16.36) * ts;
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40 - 0.85 * (ts / 16.36);
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "SPI"; state.overrideStr = "SHOW_SPIRAL_DN";
+    } else {
+      state.posX = 0.0; state.posY = 0.0;
+      state.posZ = Math.max(0.0, 0.55 - (t - 114.88) * 0.14);
+      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
+      state.flightMode = "LND";
+      state.overrideStr = state.posZ <= 0.05 ? "SHOW_COMPLETE" : "SHOW_LANDING";
+    }
+  } else if (m === "ATT_CIRCLE" || m === "CIRCLE") {
+    const th = (2.0 * Math.PI / 10.0) * elapsed;
+    state.posX = 0.70 * Math.sin(th);
+    state.posY = 0.70 * (1.0 - Math.cos(th));
+    state.posZ = 0.60;
+    state.roll = 0.05 * Math.sin(th); state.pitch = -0.035; state.yaw = th;
+    state.flightMode = "CIR"; state.overrideStr = "ATT_CIRCLE";
+  } else if (m === "SPIRAL") {
+    const tm = Math.min(elapsed, 10.0);
+    const th = (2.0 * Math.PI / 10.0) * tm;
+    state.posX = 0.70 * Math.sin(th);
+    state.posY = 0.70 * (1.0 - Math.cos(th));
+    state.posZ = 0.60 + 0.45 * (tm / 10.0);
+    state.roll = 0.05 * Math.sin(th); state.pitch = -0.035; state.yaw = th;
+    state.flightMode = "SPI"; state.overrideStr = "SPIRAL";
+  } else if (m === "VERT_ELLIPSE") {
+    const th = (2.0 * Math.PI / 8.0) * elapsed;
+    state.posX = 0.0;
+    state.posY = 0.60 * Math.sin(th);
+    state.posZ = 0.65 + 0.20 * Math.cos(th);
+    state.roll = 0.07 * Math.cos(th); state.pitch = 0.0;
+    state.flightMode = "VEL"; state.overrideStr = "VERT_ELLIPSE";
+  } else if (m === "LEFT_RIGHT_1M") {
+    const tm = elapsed % 7.0;
+    state.posX = 0.0; state.posZ = 0.60;
+    if (tm < 3.0) { state.posY = (tm / 3.0) * 1.0; state.roll = 0.07; }
+    else if (tm < 4.0) { state.posY = 1.0; state.roll = 0.0; }
+    else { state.posY = 1.0 - ((tm - 4.0) / 3.0) * 1.0; state.roll = -0.07; }
+    state.pitch = 0.0; state.flightMode = "LR1"; state.overrideStr = "LEFT_RIGHT_1M";
+  } else if (m === "SEMICIRCLE_RT") {
+    const tm = elapsed % 12.0;
+    state.posZ = 0.60;
+    let th = 0.0;
+    if (tm < 5.0) th = Math.PI * (tm / 5.0);
+    else if (tm < 6.5) th = Math.PI;
+    else th = Math.PI * (1.0 - (tm - 6.5) / 5.5);
+    state.posX = 0.70 * Math.sin(th);
+    state.posY = 0.70 * (1.0 - Math.cos(th));
+    state.yaw = th; state.flightMode = "SEM"; state.overrideStr = "SEMICIRCLE_RT";
+  } else {
+    state.posX = 0.015 * Math.sin(nowMs * 0.0015);
+    state.posY = 0.015 * Math.cos(nowMs * 0.0013);
+    state.posZ = state.armed ? 0.60 + 0.008 * Math.sin(nowMs * 0.002) : 0.0;
+    state.roll = 0.01 * Math.sin(nowMs * 0.0015);
+    state.pitch = 0.01 * Math.cos(nowMs * 0.0013);
+    state.flightMode = state.armed ? "LOI" : "STB";
+    state.overrideStr = "NORMAL";
+  }
+
+  if (state.armed) {
+    recordTrailPoint(state.posX, state.posY, state.posZ);
+  }
+}
+
+// ============================================================================
+// 7. HiDPI Canvas Rendering (Touch + Mouse 3D Orbit Control)
+// ============================================================================
+const arenaCanvas = document.getElementById("arenaCanvas");
+const hudCanvas = document.getElementById("hudCanvas");
+
+// Mouse drag for 3D Orbit
+arenaCanvas.addEventListener("mousedown", (e) => {
+  if (!state.view3D) return;
+  state.isDragging3D = true;
+  state.dragLastX = e.clientX;
+  state.dragLastY = e.clientY;
+});
+window.addEventListener("mousemove", (e) => {
+  if (!state.isDragging3D) return;
+  const dx = e.clientX - state.dragLastX;
+  const dy = e.clientY - state.dragLastY;
+  state.dragLastX = e.clientX;
+  state.dragLastY = e.clientY;
+  state.camAzimuth -= dx * 0.008;
+  state.camElevation = Math.max(0.02, Math.min(Math.PI / 2, state.camElevation + dy * 0.009));
+});
+window.addEventListener("mouseup", () => { state.isDragging3D = false; });
+
+// Touch support for Smartphones & Tablets
+arenaCanvas.addEventListener("touchstart", (e) => {
+  if (!state.view3D) return;
+  if (e.touches.length === 1) {
+    state.isDragging3D = true;
+    state.dragLastX = e.touches[0].clientX;
+    state.dragLastY = e.touches[0].clientY;
+  } else if (e.touches.length === 2) {
+    state.isDragging3D = false;
+    state.touchStartDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+  }
+}, {passive: true});
+
+window.addEventListener("touchmove", (e) => {
+  if (!state.view3D) return;
+  if (state.isDragging3D && e.touches.length === 1) {
+    const dx = e.touches[0].clientX - state.dragLastX;
+    const dy = e.touches[0].clientY - state.dragLastY;
+    state.dragLastX = e.touches[0].clientX;
+    state.dragLastY = e.touches[0].clientY;
+    state.camAzimuth -= dx * 0.009;
+    state.camElevation = Math.max(0.02, Math.min(Math.PI / 2, state.camElevation + dy * 0.010));
+  } else if (e.touches.length === 2 && state.touchStartDist > 0) {
+    const dist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    const ratio = dist / state.touchStartDist;
+    state.camZoom = Math.max(0.6, Math.min(2.5, state.camZoom * (ratio > 1 ? 1.03 : 0.97)));
+    state.touchStartDist = dist;
+  }
+}, {passive: true});
+
+window.addEventListener("touchend", () => {
+  state.isDragging3D = false;
+  state.touchStartDist = 0;
+});
+
+// Wheel zoom
+arenaCanvas.addEventListener("wheel", (e) => {
+  if (!state.view3D) return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.08 : 0.92;
+  state.camZoom = Math.max(0.6, Math.min(2.5, state.camZoom * factor));
+}, {passive: false});
+
+function resizeCanvases() {
+  const dpr = Math.max(2.5, (window.devicePixelRatio || 1) * 1.5);
+  for (const c of [arenaCanvas, hudCanvas]) {
+    if (!c) continue;
+    const rect = c.parentElement.getBoundingClientRect();
+    const cssW = Math.max(160, rect.width);
+    const cssH = Math.max(160, rect.height);
+    const bufW = Math.round(cssW * dpr);
+    const bufH = Math.round(cssH * dpr);
+    if (c.width !== bufW || c.height !== bufH) {
+      c.width = bufW;
+      c.height = bufH;
+    }
+    c._cssW = cssW;
+    c._cssH = cssH;
+    c._dpr = dpr;
+  }
+}
+
+function drawArena(eff) {
+  if (state.view3D) {
+    drawArena3D(eff);
+    return;
+  }
+  const ctx = arenaCanvas.getContext("2d");
+  const dpr = arenaCanvas._dpr || 2.5;
+  const cw = arenaCanvas._cssW || (arenaCanvas.width / dpr);
+  const ch = arenaCanvas._cssH || (arenaCanvas.height / dpr);
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, cw, ch);
+
+  const margin = 38;
+  const cx = cw / 2.0;
+  const cy = ch / 2.0;
+  const drawable = Math.max(80, Math.min(cw - 2 * margin, ch - 2 * margin));
+  const scale = drawable / 6.0;
+
+  function toCanvas(xm, ym) {
+    return [cx + ym * scale, cy - xm * scale];
+  }
+
+  // 1. Arena 6m x 6m Background Box
+  const [tlx, tly] = toCanvas(3.0, -3.0);
+  const [brx, bry] = toCanvas(-3.0, 3.0);
+  ctx.fillStyle = "#0a0d12";
+  ctx.fillRect(tlx, tly, brx - tlx, bry - tly);
+
+  // 2. 0.5m Sub-Grid + 1.0m Main Grid
+  for (let hm = -5; hm <= 5; hm++) {
+    const m = hm * 0.5;
+    if (hm % 2 !== 0) {
+      ctx.strokeStyle = "#121720";
+      ctx.lineWidth = 0.75;
+      const [x1, y1] = toCanvas(m, -3.0);
+      const [x2, y2] = toCanvas(m, 3.0);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+      const [vx1, vy1] = toCanvas(3.0, m);
+      const [vx2, vy2] = toCanvas(-3.0, m);
+      ctx.beginPath(); ctx.moveTo(vx1, vy1); ctx.lineTo(vx2, vy2); ctx.stroke();
+    }
+  }
+
+  ctx.font = "600 10.5px Consolas, sans-serif";
+  ctx.fillStyle = "#8b95a5";
+  for (let m = -3; m <= 3; m++) {
+    const isAxis = m === 0;
+    ctx.strokeStyle = isAxis ? "#2e3746" : "#181f2b";
+    ctx.lineWidth = isAxis ? 1.4 : 1.0;
+
+    const [x1, y1] = toCanvas(m, -3.0);
+    const [x2, y2] = toCanvas(m, 3.0);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+    const [vx1, vy1] = toCanvas(3.0, m);
+    const [vx2, vy2] = toCanvas(-3.0, m);
+    ctx.beginPath(); ctx.moveTo(vx1, vy1); ctx.lineTo(vx2, vy2); ctx.stroke();
+
+    if (m >= -2 && m <= 2 && m !== 0) {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(`${m > 0 ? "+" : ""}${m}m`, vx1, bry + 5);
+
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${m > 0 ? "+" : ""}${m}m`, tlx - 6, y1);
+    }
+  }
+
+  ctx.strokeStyle = "#3b82f6";
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(tlx, tly, brx - tlx, bry - tly);
+
+  // 3. Keep-In 5m x 5m Dashed Perimeter
+  const [stlx, stly] = toCanvas(2.5, -2.5);
+  const [sbrx, sbry] = toCanvas(-2.5, 2.5);
+  ctx.save();
+  ctx.strokeStyle = "rgba(239, 68, 68, 0.5)";
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([5, 5]);
+  ctx.strokeRect(stlx, stly, sbrx - stlx, sbry - stly);
+  ctx.restore();
+
+  ctx.font = "700 11px 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#94a3b8";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillText("FWD (+X)", cx, tly - 5);
+
+  ctx.fillStyle = "#64748b";
+  ctx.textBaseline = "top";
+  ctx.fillText("BACK (-X)", cx, bry + 19);
+
+  // 4. Center Origin Pad
+  ctx.beginPath();
+  ctx.arc(cx, cy, 0.30 * scale, 0, Math.PI * 2);
+  ctx.strokeStyle = "#3b82f6";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "700 10px Consolas, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("0,0", cx, cy);
+
+  // 5. Scheduled Flight Path Preview
+  if (state.showTargetPath && eff.info.xy_points && eff.info.xy_points.length >= 2) {
+    const cosY = Math.cos(state.maneuverStartYaw);
+    const sinY = Math.sin(state.maneuverStartYaw);
+    ctx.save();
+    ctx.strokeStyle = "#60a5fa";
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    eff.info.xy_points.forEach((pt, idx) => {
+      const gx = pt[0], gy = pt[1];
+      const wx = state.maneuverStartX + (gx * cosY - gy * sinY);
+      const wy = state.maneuverStartY + (gx * sinY + gy * cosY);
+      const [px, py] = toCanvas(wx, wy);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 6. Actual Trail
+  if (state.trail3D.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    state.trail3D.forEach((pt, idx) => {
+      const [px, py] = toCanvas(pt.x, pt.y);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 7. Drone Marker
+  const [dx, dy] = toCanvas(state.posX, state.posY);
+  const hx = dx + Math.sin(state.yaw) * 20;
+  const hy = dy - Math.cos(state.yaw) * 20;
+
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(dx, dy);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(dx, dy, 7.0, 0, Math.PI * 2);
+  ctx.fillStyle = state.armed ? "#1d4ed8" : "#b91c1c";
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawArena3D(eff) {
+  const ctx = arenaCanvas.getContext("2d");
+  const dpr = arenaCanvas._dpr || 2.5;
+  const cw = arenaCanvas._cssW || (arenaCanvas.width / dpr);
+  const ch = arenaCanvas._cssH || (arenaCanvas.height / dpr);
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, cw, ch);
+
+  const cosA = Math.cos(state.camAzimuth);
+  const sinA = Math.sin(state.camAzimuth);
+  const cosE = Math.cos(state.camElevation);
+  const sinE = Math.sin(state.camElevation);
+
+  const cx = cw / 2.0;
+  const cy = ch * (0.50 + 0.08 * cosE);
+  const scale = Math.min(cw, ch) * 0.135 * state.camZoom;
+
+  function project3D(x, y, z) {
+    const wz = z - 0.35 * cosE;
+    const camX = y * cosA - x * sinA;
+    const horizDepth = x * cosA + y * sinA;
+    const screenY = -horizDepth * sinE - wz * cosE;
+    const camDepth = 7.2 + horizDepth * cosE - wz * sinE;
+    const persp = 5.8 / Math.max(1.8, camDepth);
+    return [cx + camX * scale * persp, cy + screenY * scale * persp];
+  }
+
+  // 1. Floor Polygon (-3m to +3m)
+  const fCorners = [
+    project3D(3, -3, 0),
+    project3D(3, 3, 0),
+    project3D(-3, 3, 0),
+    project3D(-3, -3, 0)
+  ];
+  ctx.fillStyle = "#0a0d12";
+  ctx.beginPath();
+  fCorners.forEach(([px, py], i) => { if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Floor Grid
+  for (let m = -3; m <= 3; m++) {
+    ctx.strokeStyle = m === 0 ? "#2e3b4e" : "#171e29";
+    ctx.lineWidth = m === 0 ? 1.5 : 1.0;
+    let [x1, y1] = project3D(m, -3, 0);
+    let [x2, y2] = project3D(m, 3, 0);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+
+    [x1, y1] = project3D(-3, m, 0);
+    [x2, y2] = project3D(3, m, 0);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+
+  // 3. Outer 6m x 6m Floor Border
+  ctx.strokeStyle = "#3b82f6";
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  fCorners.forEach(([px, py], i) => { if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath();
+  ctx.stroke();
+
+  // 4. 5m x 5m Keep-In Perimeter
+  const kCorners = [
+    project3D(2.5, -2.5, 0),
+    project3D(2.5, 2.5, 0),
+    project3D(-2.5, 2.5, 0),
+    project3D(-2.5, -2.5, 0)
+  ];
+  ctx.save();
+  ctx.strokeStyle = "rgba(239, 68, 68, 0.5)";
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  kCorners.forEach(([px, py], i) => { if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  // 5. 3D Volume Pillars & Ceiling (Z = 1.4m)
+  const zTop = 1.4;
+  const cCorners = [
+    project3D(3, -3, zTop),
+    project3D(3, 3, zTop),
+    project3D(-3, 3, zTop),
+    project3D(-3, -3, zTop)
+  ];
+  ctx.save();
+  ctx.strokeStyle = "rgba(59, 130, 246, 0.25)";
+  ctx.lineWidth = 1.0;
+  ctx.setLineDash([4, 4]);
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(fCorners[i][0], fCorners[i][1]);
+    ctx.lineTo(cCorners[i][0], cCorners[i][1]);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  cCorners.forEach(([px, py], i) => { if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  // 6. 3D Axis Labels
+  ctx.font = "700 11px Consolas, 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const [fx, fy] = project3D(3.35, 0, 0);
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText("FWD (+X)", fx, fy);
+
+  const [rx, ry] = project3D(0, 3.45, 0);
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText("RIGHT (+Y)", rx, ry);
+
+  const [zx, zy] = project3D(3, -3, zTop + 0.15);
+  ctx.fillStyle = "#60a5fa";
+  ctx.fillText("Z:1.4m", zx, zy);
+
+  const [hcx, hcy] = project3D(0, 0, 0);
+  ctx.fillStyle = "#64748b";
+  ctx.font = "600 10px Consolas, sans-serif";
+  ctx.fillText("0,0", hcx, hcy);
+
+  // 7. Scheduled 3D Trajectory Preview + Height Pillars
+  if (state.showTargetPath && eff.info.xy_points && eff.info.xy_points.length >= 2) {
+    const cosY = Math.cos(state.maneuverStartYaw);
+    const sinY = Math.sin(state.maneuverStartYaw);
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(96, 165, 250, 0.18)";
+    ctx.lineWidth = 1.0;
+    eff.info.xy_points.forEach((pt, idx) => {
+      if (idx % 15 !== 0) return;
+      const gx = pt[0], gy = pt[1], gz = pt[2] !== undefined ? pt[2] : 0.60;
+      const wx = state.maneuverStartX + (gx * cosY - gy * sinY);
+      const wy = state.maneuverStartY + (gx * sinY + gy * cosY);
+      const [pTopX, pTopY] = project3D(wx, wy, gz);
+      const [pBotX, pBotY] = project3D(wx, wy, 0);
+      ctx.beginPath(); ctx.moveTo(pBotX, pBotY); ctx.lineTo(pTopX, pTopY); ctx.stroke();
+    });
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = "#60a5fa";
+    ctx.lineWidth = 2.3;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    eff.info.xy_points.forEach((pt, idx) => {
+      const gx = pt[0], gy = pt[1], gz = pt[2] !== undefined ? pt[2] : 0.60;
+      const wx = state.maneuverStartX + (gx * cosY - gy * sinY);
+      const wy = state.maneuverStartY + (gx * sinY + gy * cosY);
+      const [px, py] = project3D(wx, wy, gz);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 8. Actual 3D Trail
+  if (state.trail3D.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    state.trail3D.forEach((pt, idx) => {
+      const [px, py] = project3D(pt.x, pt.y, pt.z);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 9. Drone Altitude Drop-Line & Marker
+  const [gx, gy] = project3D(state.posX, state.posY, 0);
+  const [dx, dy] = project3D(state.posX, state.posY, state.posZ);
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.45)";
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(dx, dy); ctx.stroke();
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(gx, gy, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(59, 130, 246, 0.35)";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(dx, dy, 7.0, 0, Math.PI * 2);
+  ctx.fillStyle = state.armed ? "#1d4ed8" : "#b91c1c";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "700 10.5px Consolas, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`Z:${state.posZ.toFixed(2)}m`, dx + 10, dy);
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "600 10px Consolas, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(`ドラッグ:視点回転 (仰角:${Math.round(rad2deg(state.camElevation))}°)`, 8, 7);
+
+  ctx.restore();
+}
+
+function drawHud(eff) {
+  if (!hudCanvas) return;
+  const ctx = hudCanvas.getContext("2d");
+  const dpr = hudCanvas._dpr || 2.5;
+  const cw = hudCanvas._cssW || (hudCanvas.width / dpr);
+  const ch = hudCanvas._cssH || (hudCanvas.height / dpr);
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, cw, ch);
+
+  // --- Top Half: Artificial Horizon ---
+  const hudH = Math.floor(ch * 0.43);
+  const cx = cw / 2.0;
+  const cy = hudH / 2.0;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, cw, hudH);
+  ctx.clip();
+
+  ctx.fillStyle = "#152a59";
+  ctx.fillRect(0, 0, cw, hudH);
+
+  ctx.translate(cx, cy);
+  ctx.rotate(-state.roll);
+  const pitchPx = rad2deg(state.pitch) * 2.4;
+  ctx.fillStyle = "#362821";
+  ctx.fillRect(-cw, pitchPx, cw * 2, ch * 2);
+
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-cw, pitchPx);
+  ctx.lineTo(cw, pitchPx);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255,255,255,0.75)";
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  ctx.font = "600 9.5px Consolas, sans-serif";
+  ctx.textBaseline = "middle";
+  for (const deg of [-20, -10, -5, 5, 10, 20]) {
+    const py = pitchPx - deg * 2.4;
+    const halfW = Math.abs(deg) === 5 ? 12 : 22;
+    ctx.lineWidth = Math.abs(deg) === 5 ? 1.0 : 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-halfW, py);
+    ctx.lineTo(halfW, py);
+    ctx.stroke();
+    if (Math.abs(deg) >= 10) {
+      ctx.textAlign = "right";
+      ctx.fillText(`${Math.abs(deg)}`, -halfW - 4, py);
+      ctx.textAlign = "left";
+      ctx.fillText(`${Math.abs(deg)}`, halfW + 4, py);
+    }
+  }
+  ctx.restore();
+
+  // Center Reticle
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(cx - 24, cy); ctx.lineTo(cx - 7, cy);
+  ctx.lineTo(cx - 7, cy + 5);
+  ctx.moveTo(cx + 24, cy); ctx.lineTo(cx + 7, cy);
+  ctx.lineTo(cx + 7, cy + 5);
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(11, 13, 18, 0.88)";
+  ctx.fillRect(0, 0, cw, 21);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.font = "600 11px Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`Roll: ${rad2deg(state.roll) >= 0 ? "+" : ""}${rad2deg(state.roll).toFixed(1)}°   Pitch: ${rad2deg(state.pitch) >= 0 ? "+" : ""}${rad2deg(state.pitch).toFixed(1)}°`, cw / 2, 10.5);
+
+  // --- Bottom Half: Vertical Plane (Y vs Z) ---
+  const vTop = hudH + 3;
+  const vH = ch - vTop;
+  ctx.fillStyle = "#0a0d12";
+  ctx.fillRect(0, vTop, cw, vH);
+
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "700 11px 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("垂直断面 (左右Y -1.5〜+1.5m × 高度Z)", cw / 2, vTop + 5);
+
+  const pLeft = 42, pRight = cw - 12;
+  const pTop = vTop + 28, pBottom = ch - 20;
+  const pW = Math.max(40, pRight - pLeft);
+  const pH = Math.max(40, pBottom - pTop);
+
+  function toVZ(ym, zm) {
+    const vx = pLeft + ((ym + 1.5) / 3.0) * pW;
+    const vz = pBottom - (Math.max(0.0, Math.min(1.4, zm)) / 1.4) * pH;
+    return [vx, vz];
+  }
+
+  const [vcx] = toVZ(0, 0);
+  ctx.strokeStyle = "#1c222d";
+  ctx.lineWidth = 1.0;
+  ctx.beginPath(); ctx.moveTo(vcx, pTop); ctx.lineTo(vcx, pBottom); ctx.stroke();
+
+  ctx.font = "600 10px Consolas, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const [gz, label, col, dashed] of [
+    [0.0, "0.0m", "#334155", false],
+    [0.60, "0.6m", "#3b82f6", true],
+    [1.05, "1.05m", "#60a5fa", true],
+    [1.35, "1.35m", "#b91c1c", true]
+  ]) {
+    const [x1, y1] = toVZ(-1.5, gz);
+    const [x2, y2] = toVZ(1.5, gz);
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.0;
+    if (dashed) ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = "#8b95a5";
+    ctx.fillText(label, pLeft - 5, y1);
+  }
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#64748b";
+  ctx.fillText("-1.5m", pLeft + 14, pBottom + 4);
+  ctx.fillText("0m", pLeft + pW / 2, pBottom + 4);
+  ctx.fillText("+1.5m", pRight - 14, pBottom + 4);
+
+  if (state.showTargetPath && eff.info.yz_points && eff.info.yz_points.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = "#60a5fa";
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    eff.info.yz_points.forEach((pt, idx) => {
+      const [vx, vz] = toVZ(pt[0], pt[1]);
+      if (idx === 0) ctx.moveTo(vx, vz);
+      else ctx.lineTo(vx, vz);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (state.vertHistory.length >= 2) {
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    state.vertHistory.forEach((pt, idx) => {
+      const [vx, vz] = toVZ(pt.y, pt.z);
+      if (idx === 0) ctx.moveTo(vx, vz);
+      else ctx.lineTo(vx, vz);
+    });
+    ctx.stroke();
+  }
+
+  const [dvx, dvz] = toVZ(state.posY, state.posZ);
+  ctx.beginPath();
+  ctx.arc(dvx, dvz, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = state.armed ? "#1d4ed8" : "#b91c1c";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.fillStyle = "#e2e8f0";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.font = "700 10px Consolas, sans-serif";
+  const clampedX = Math.max(pLeft + 26, Math.min(pRight - 26, dvx));
+  const clampedY = Math.max(vTop + 26, dvz - 8);
+  ctx.fillText(`Z:${state.posZ.toFixed(2)}m`, clampedX, clampedY);
+
+  ctx.restore();
+}
+
+// ============================================================================
+// 8. Main UI Loop
+// ============================================================================
+const MODE_LABELS = {
+  STB: "STABILIZE",
+  ALT: "ALT_HOLD",
+  LOI: "LOITER",
+  LND: "LAND",
+  CIR: "CIRCLE",
+  SPI: "SPIRAL",
+  VEL: "VERT_ELLIPSE",
+  LR1: "LEFT_RIGHT_1M",
+  SEM: "SEMICIRCLE"
+};
+
+function updateTelemetryDOM(eff) {
+  // Update PC / Desktop Readouts
+  const lblAlt = document.getElementById("lblAltitude");
+  if (lblAlt) lblAlt.textContent = `${state.posZ.toFixed(2)} m`;
+
+  const lblRate = document.getElementById("lblRate");
+  if (lblRate) lblRate.textContent = `RATE: ${state.rateHz.toFixed(1)} Hz`;
+
+  const lblCoords = document.getElementById("lblCoords");
+  if (lblCoords) {
+    lblCoords.innerHTML =
+      `X: ${state.posX >= 0 ? "+" : ""}${state.posX.toFixed(2)} m &nbsp;|&nbsp; Y: ${state.posY >= 0 ? "+" : ""}${state.posY.toFixed(2)} m &nbsp;|&nbsp; Yaw: ${rad2deg(state.yaw) >= 0 ? "+" : ""}${rad2deg(state.yaw).toFixed(0)}°`;
+  }
+
+  const lblAtt = document.getElementById("lblAttitude");
+  if (lblAtt) {
+    lblAtt.textContent =
+      `R: ${rad2deg(state.roll) >= 0 ? "+" : ""}${rad2deg(state.roll).toFixed(1)}° P: ${rad2deg(state.pitch) >= 0 ? "+" : ""}${rad2deg(state.pitch).toFixed(1)}°`;
+  }
+
+  // Update Smartphone Dedicated Position Bar
+  const mblAlt = document.getElementById("mblAltitude");
+  if (mblAlt) mblAlt.textContent = `${state.posZ.toFixed(2)} m`;
+  const mblX = document.getElementById("mblPosX");
+  if (mblX) mblX.textContent = `${state.posX >= 0 ? "+" : ""}${state.posX.toFixed(2)} m`;
+  const mblY = document.getElementById("mblPosY");
+  if (mblY) mblY.textContent = `${state.posY >= 0 ? "+" : ""}${state.posY.toFixed(2)} m`;
+  const mblYaw = document.getElementById("mblYaw");
+  if (mblYaw) mblYaw.textContent = `${rad2deg(state.yaw) >= 0 ? "+" : ""}${rad2deg(state.yaw).toFixed(0)}°`;
+
+  const bannerBox = document.getElementById("arenaNextBanner");
+  const bannerTxt = document.getElementById("arenaBannerText");
+  if (bannerTxt) bannerTxt.textContent = eff.banner;
+  if (bannerBox) bannerBox.style.borderLeftColor = eff.color;
+
+  if (state.activeManeuver === "FULL_SHOW") {
+    const lbl = document.getElementById("lblActiveManeuver");
+    if (lbl) lbl.textContent = `本番ショー進行中: ${eff.banner}`;
+  }
+
+  const timerEl = document.getElementById("lblShowTimer");
+  const phaseTag = document.getElementById("lblShowPhaseTag");
+  let showSec = 0.0;
+  if (state.activeManeuver === "FULL_SHOW") {
+    if (state.demoMode) {
+      showSec = 8.52 + (((performance.now() - state.demoStartMs) / 1000.0) % 112.51);
+    } else if (state.showClockStartMs !== null) {
+      showSec = Math.min(121.03, (performance.now() - state.showClockStartMs) / 1000.0);
+    } else {
+      showSec = 8.52;
+    }
+  }
+  if (timerEl) {
+    timerEl.textContent = `${showSec.toFixed(2)}s / 121.03s`;
+  }
+  const progEl = document.getElementById("showProgressFill");
+  const nextCueEl = document.getElementById("lblNextCueCountdown");
+  if (progEl) {
+    const pct = state.activeManeuver === "FULL_SHOW"
+      ? Math.max(0, Math.min(100, ((showSec - 8.52) / (121.03 - 8.52)) * 100))
+      : 0;
+    progEl.style.width = `${pct.toFixed(1)}%`;
+  }
+  if (nextCueEl) {
+    if (state.activeManeuver === "FULL_SHOW") {
+      const cues = [
+        [16.70, "円旋回①"], [33.06, "らせん上昇"], [49.43, "鉄琴ホバー"],
+        [65.79, "演目① (16s)"], [82.15, "時計8s"], [90.335, "反時計8s"],
+        [98.52, "らせん降下"], [114.88, "着陸"], [120.03, "完了・消灯"]
+      ];
+      const nxt = cues.find(c => showSec < c[0]);
+      nextCueEl.textContent = nxt
+        ? `次の切替 [${nxt[1]}] まであと ${(nxt[0] - showSec).toFixed(1)}s`
+        : "ショーが終了しました (121.03s)";
+    } else {
+      nextCueEl.textContent = "待機中 (SHOW押下で 8.52s から開始)";
+    }
+  }
+  if (phaseTag) {
+    phaseTag.textContent = state.activeManeuver === "FULL_SHOW" ? state.overrideStr : state.activeManeuver;
+  }
+
+  const activeIdx = eff.stepId ? STEP_ORDER.indexOf(eff.stepId) : -1;
+  STEP_ORDER.forEach((id, idx) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = "step-pill";
+    if (state.activeManeuver === "FULL_SHOW") {
+      if (id === eff.stepId) el.classList.add("active");
+      else if (id === eff.nextStepId) el.classList.add("next-up");
+      else if (activeIdx > idx) el.classList.add("done");
+    }
+  });
+
+  const cArmed = document.getElementById("cardArmed");
+  if (cArmed) {
+    cArmed.textContent = state.armed ? "ARMED" : "DISARMED";
+    cArmed.style.color = state.armed ? "#60a5fa" : "#ef4444";
+  }
+
+  const cMode = document.getElementById("cardMode");
+  if (cMode) cMode.textContent = MODE_LABELS[state.flightMode] || state.flightMode;
+
+  const cFlow = document.getElementById("cardFlow");
+  const cFlowBox = document.getElementById("cardFlowBox");
+  if (cFlow) {
+    if (state.flowQuality >= 50) {
+      cFlow.textContent = `QUAL: ${state.flowQuality} (LOCK)`;
+      cFlow.style.color = "#e2e8f0";
+      if (cFlowBox) cFlowBox.classList.remove("flow-alert");
+    } else if (state.flowQuality > 0) {
+      cFlow.textContent = `QUAL: ${state.flowQuality} (LOW)`;
+      cFlow.style.color = "#fecaca";
+      if (cFlowBox) cFlowBox.classList.add("flow-alert");
+    } else {
+      cFlow.textContent = "QUAL: 0 (NO LOCK)";
+      cFlow.style.color = "#fecaca";
+      if (cFlowBox) cFlowBox.classList.add("flow-alert");
+    }
+  }
+
+  const cOver = document.getElementById("cardOverride");
+  if (cOver) {
+    if (state.overrideStr.includes("OVERRIDE") || state.overrideStr.includes("ABORT")) {
+      cOver.textContent = "INTERVENED";
+      cOver.style.color = "#ef4444";
+    } else {
+      cOver.textContent = state.overrideStr;
+      cOver.style.color = "#e2e8f0";
+    }
+  }
+
+  // Auto trigger Show End Modal upon show completion
+  if (state.overrideStr === "SHOW_COMPLETE" && !state._promoTriggered) {
+    state._promoTriggered = true;
+    state.endModalShown = true;
+    setTimeout(() => {
+      openShowEndModal();
+    }, 1200);
+  }
+}
+
+function openPromoModal() {
+  openShowEndModal();
+}
+
+function closePromoModal() {
+  closeShowEndModal();
+}
+
+function renderLoop(nowMs) {
+  resizeCanvases();
+  if (state.demoMode) {
+    updateDemoSimulation(nowMs);
+  }
+  const eff = getEffectivePreview();
+  updateTelemetryDOM(eff);
+  drawArena(eff);
+  drawHud(eff);
+  requestAnimationFrame(renderLoop);
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  applyPrivilegeMode();
+  initWebSocket();
+  requestAnimationFrame(renderLoop);
+});
+</script>
+<!-- ショー開演待機モーダル -->
+<div id="showStandbyModal" style="display:none; position:fixed; inset:0; background:rgba(7,11,20,0.90); backdrop-filter:blur(8px); z-index:9998; align-items:center; justify-content:center; padding:16px;">
+  <div style="background:linear-gradient(145deg, #11192b, #0b111e); border:1px solid #2b4570; border-radius:16px; max-width:420px; width:100%; padding:26px 24px; color:#f0f6fc; box-shadow:0 16px 40px rgba(0,0,0,0.65); text-align:center; font-family:sans-serif;">
+    <div style="font-size:13px; color:#38bdf8; letter-spacing:2px; font-weight:700; margin-bottom:8px;">SPACE CLUB DRONE SHOW 2026</div>
+    <div style="font-size:32px; margin-bottom:8px;">🚀✨</div>
+    <h2 style="margin:0 0 10px 0; font-size:21px; color:#ffffff; line-height:1.4;">ショーの開演まで<br>しばらくお待ちください</h2>
+    <p style="margin:0 0 20px 0; font-size:13.5px; color:#94a3b8; line-height:1.6;">
+      ただいま機体の準備を行っています。<br>ショーが始まると自動で飛行画面に切り替わります！
+    </p>
+
+    <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px; margin-bottom:16px;">
+      <div style="font-size:12px; color:#cbd5e1; margin-bottom:10px; font-weight:600;">待ち時間に宇宙クラブをチェック！</div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <a href="https://tus-spaceclub.github.io/spaceclub_homepage/" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#1e293b; color:#38bdf8; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">🌐 公式ホームページはこちら</a>
+        <a href="https://www.instagram.com/space_club.tus?utm_source=ig_web_button_share_sheet&dmpr=ZDNlZDc0MzIxNw==" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%); color:#fff; text-decoration:none; font-weight:600; font-size:14px;">📸 Instagram はこちら</a>
+        <a href="https://x.com/SpaceClub_TUS?s=20" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#000000; color:#ffffff; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">𝕏 (旧Twitter) はこちら</a>
+      </div>
+    </div>
+
+    <button onclick="closeShowStandbyModal(false)" style="background:transparent; border:1px solid #475569; color:#cbd5e1; padding:8px 20px; border-radius:8px; font-size:13px; cursor:pointer;">
+      画面を見る（閉じる）
+    </button>
+  </div>
+</div>
+
+<!-- ショー終了・全体軌跡・宇宙クラブSNS広告モーダル -->
+<div id="showEndModal" style="display:none; position:fixed; inset:0; background:rgba(7,11,20,0.88); backdrop-filter:blur(8px); z-index:9999; align-items:center; justify-content:center; padding:16px;">
+  <div style="background:linear-gradient(145deg, #11192b, #0b111e); border:1px solid #2b4570; border-radius:16px; max-width:420px; width:100%; padding:24px; color:#f0f6fc; box-shadow:0 16px 40px rgba(0,0,0,0.6); text-align:center; font-family:sans-serif;">
+    <div style="font-size:13px; color:#38bdf8; letter-spacing:2px; font-weight:700; margin-bottom:6px;">SPACE CLUB DRONE SHOW 2026</div>
+    <h2 style="margin:0 0 10px 0; font-size:22px; color:#ffffff;">ショーが終了しました</h2>
+    <p style="margin:0 0 20px 0; font-size:14px; color:#94a3b8; line-height:1.5;">
+      ご観覧ありがとうございました！<br>機体が描いた全体の飛行軌跡や、宇宙クラブの最新情報は以下からご覧いただけます！
+    </p>
+
+    <button onclick="viewFullTrail()" style="width:100%; padding:12px 16px; margin-bottom:14px; border-radius:10px; border:none; background:linear-gradient(90deg, #0ea5e9, #3b82f6); color:#fff; font-size:15px; font-weight:700; cursor:pointer; box-shadow:0 4px 12px rgba(14,165,233,0.4);">
+      ✨ ショー全体の飛行軌跡を見る
+    </button>
+
+    <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px; margin-bottom:16px;">
+      <div style="font-size:12px; color:#cbd5e1; margin-bottom:10px; font-weight:600;">宇宙クラブ 公式SNS・ホームページ</div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <!-- 宇宙クラブ 公式ホームページ・SNSリンク -->
+        <a href="https://tus-spaceclub.github.io/spaceclub_homepage/" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#1e293b; color:#38bdf8; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">🌐 公式ホームページはこちら</a>
+        <a href="https://www.instagram.com/space_club.tus?utm_source=ig_web_button_share_sheet&dmpr=ZDNlZDc0MzIxNw==" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%); color:#fff; text-decoration:none; font-weight:600; font-size:14px;">📸 Instagram はこちら</a>
+        <a href="https://x.com/SpaceClub_TUS?s=20" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#000000; color:#ffffff; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">𝕏 (旧Twitter) はこちら</a>
+      </div>
+    </div>
+
+    <button onclick="closeShowEndModal()" style="background:transparent; border:1px solid #475569; color:#cbd5e1; padding:8px 20px; border-radius:8px; font-size:13px; cursor:pointer;">
+      閉じる
+    </button>
+  </div>
+</div>
+
+<!-- スマホ・PC用 軌跡切替/終了案内フローティングボタン -->
+<div style="position:fixed; bottom:14px; right:14px; z-index:900; display:flex; gap:8px;">
+  <button id="btnToggleFullTrail" onclick="toggleFullTrailView()" style="background:rgba(15,23,42,0.85); color:#38bdf8; border:1px solid #38bdf8; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
+    軌跡: 直近5秒
+  </button>
+  <button onclick="openShowStandbyModal()" style="background:rgba(15,23,42,0.85); color:#fbbf24; border:1px solid #f59e0b; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
+    ⏳ 開演待機
+  </button>
+  <button onclick="openShowEndModal()" style="background:rgba(15,23,42,0.85); color:#f8fafc; border:1px solid #64748b; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
+    🚀 宇宙クラブ
+  </button>
+</div>
+
+<script>
+function openShowStandbyModal() {
+  state._standbyDismissed = false;
+  const m = document.getElementById("showStandbyModal");
+  if (m) m.style.display = "flex";
+}
+function closeShowStandbyModal(auto) {
+  if (!auto) state._standbyDismissed = true;
+  const m = document.getElementById("showStandbyModal");
+  if (m) m.style.display = "none";
+}
+function openShowEndModal() {
+  const m = document.getElementById("showEndModal");
+  if (m) m.style.display = "flex";
+}
+function closeShowEndModal() {
+  const m = document.getElementById("showEndModal");
+  if (m) m.style.display = "none";
+}
+function viewFullTrail() {
+  state.showAllTrailMode = true;
+  state.trail3D = [...state.fullTrail3D];
+  const btn = document.getElementById("btnToggleFullTrail");
+  if (btn) btn.textContent = "軌跡: 全体表示";
+  closeShowEndModal();
+}
+function toggleFullTrailView() {
+  const isLocalHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  const effectiveHost = state.isHost && isLocalHost;
+  const btn = document.getElementById("btnToggleFullTrail");
+
+  if (effectiveHost) {
+    // 操縦者(PC画面): 直近10秒 -> 直近3秒 -> 全体表示 -> 直近10秒
+    state._trailDurationCustomized = true;
+    if (state.showAllTrailMode) {
+      state.showAllTrailMode = false;
+      state.trailDurationSec = 10;
+      const cutoff = Date.now() - 10000;
+      state.trail3D = state.fullTrail3D.filter(p => p.t >= cutoff);
+      if (btn) btn.textContent = "軌跡: 直近10秒";
+    } else if (state.trailDurationSec === 10) {
+      state.trailDurationSec = 3;
+      const cutoff = Date.now() - 3000;
+      state.trail3D = state.fullTrail3D.filter(p => p.t >= cutoff);
+      if (btn) btn.textContent = "軌跡: 直近3秒";
+    } else {
+      state.showAllTrailMode = true;
+      state.trail3D = [...state.fullTrail3D];
+      if (btn) btn.textContent = "軌跡: 全体表示";
+    }
+  } else {
+    // 観覧者(お客さんスマホ画面): 直近5秒 <-> 全体表示
+    state.showAllTrailMode = !state.showAllTrailMode;
+    if (state.showAllTrailMode) {
+      state.trail3D = [...state.fullTrail3D];
+      if (btn) btn.textContent = "軌跡: 全体表示";
+    } else {
+      state.trailDurationSec = 5;
+      const cutoff = Date.now() - 5000;
+      state.trail3D = state.fullTrail3D.filter(p => p.t >= cutoff);
+      if (btn) btn.textContent = "軌跡: 直近5秒";
+    }
+  }
+}
+</script>
+</body>
+</html>
