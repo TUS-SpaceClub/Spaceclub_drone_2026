@@ -11,3 +11,4 @@ tests/telemetry_packets.txt
 *.raw
 eeprom.bin
 *.log
+.env

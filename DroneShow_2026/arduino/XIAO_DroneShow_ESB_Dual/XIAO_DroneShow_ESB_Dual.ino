@@ -1107,8 +1107,10 @@ void executeActiveManeuver()
 
       if (isYawAligning) {
         if (runYawAlignToOriginStep(maneuverOriginAltCm)) {
-          Serial.println("[SPIRAL] Yaw aligned -> Returning to Origin (0,0)...");
-          changeState(AutoState::MANEUVER_RETURN_ORIGIN, "MANEUVER_RETURN_ORIGIN");
+          Serial.println("[SPIRAL] Yaw aligned -> Holding in LOITER_HOVER (no auto return-to-home)");
+          uint16_t holdThr = computeThrottlePwmFromLidar(maneuverOriginAltCm, 0.0f);
+          sendRcChannelsOverride(0, 0, holdThr, 0);
+          changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
         }
         return;
       }
@@ -1343,9 +1345,11 @@ void executeActiveManeuver()
 
       if (isYawAligning) {
         if (runYawAlignToOriginStep((float)TARGET_HOVER_ALT_CM)) {
-          Serial.println("[ATT_CIRCLE] Yaw aligned -> Returning to Origin (0,0)...");
+          Serial.println("[ATT_CIRCLE] Yaw aligned -> Holding in LOITER_HOVER (no auto return-to-home)");
           maneuverOriginAltCm = (float)TARGET_HOVER_ALT_CM;
-          changeState(AutoState::MANEUVER_RETURN_ORIGIN, "MANEUVER_RETURN_ORIGIN");
+          uint16_t holdThr = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
+          sendRcChannelsOverride(0, 0, holdThr, 0);
+          changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
         }
         return;
       }

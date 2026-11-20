@@ -25,6 +25,7 @@ from datetime import datetime
 
 import serial
 import serial.tools.list_ports
+import aiohttp
 from aiohttp import web, WSMsgType
 from bleak import BleakClient, BleakScanner
 
@@ -111,14 +112,19 @@ class DroneShowWebBackend:
         if not self.ws_clients:
             return
         msg_str = json.dumps(payload, ensure_ascii=False)
-        stale = []
-        for ws in list(self.ws_clients.keys()):
+        clients = list(self.ws_clients.keys())
+
+        async def _send_one(ws):
             try:
-                await ws.send_str(msg_str)
+                await asyncio.wait_for(ws.send_str(msg_str), timeout=0.25)
+                return None
             except Exception:
-                stale.append(ws)
-        for ws in stale:
-            self.ws_clients.pop(ws, None)
+                return ws
+
+        results = await asyncio.gather(*(_send_one(ws) for ws in clients), return_exceptions=True)
+        for res in results:
+            if res is not None and not isinstance(res, Exception):
+                self.ws_clients.pop(res, None)
 
     async def send_log(self, text: str, level: str = ""):
         print(f"[GCS] {text}")
@@ -188,12 +194,25 @@ class DroneShowWebBackend:
             self.connection_type = "NONE"
             await self.broadcast({"type": "ble_status", "connected": False})
 
+    def _read_serial_lines_sync(self):
+        lines = []
+        first = self.serial_conn.readline()
+        if first:
+            lines.append(first)
+            while self.serial_conn.in_waiting > 0 and len(lines) < 32:
+                nxt = self.serial_conn.readline()
+                if not nxt:
+                    break
+                lines.append(nxt)
+        return lines
+
     async def _serial_rx_worker(self):
         while self.is_connected and self.serial_conn and self.serial_conn.is_open:
             try:
-                line = await asyncio.to_thread(self.serial_conn.readline)
-                if line:
-                    self._on_telemetry_packet(None, bytearray(line))
+                lines = await asyncio.to_thread(self._read_serial_lines_sync)
+                if lines:
+                    for line in lines:
+                        self._on_telemetry_packet(None, bytearray(line))
                 else:
                     now = time.time()
                     if now - self.last_rate_time >= 1.5 and self.rate_hz > 0.0:
@@ -487,7 +506,7 @@ class DroneShowWebBackend:
     # ------------------------------------------------------------------
     async def handle_index(self, request):
         html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drone_show_gcs.html")
-        return web.FileResponse(html_path)
+        return web.FileResponse(html_path, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
     async def handle_ws(self, request):
         ws = web.WebSocketResponse()
@@ -564,16 +583,132 @@ def get_local_ip():
         return "127.0.0.1"
 
 
+def _load_local_env():
+    """Load KEY=VALUE pairs from gcs/.env without overriding existing environment variables."""
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if not os.path.exists(env_path):
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and not os.environ.get(k):
+                    os.environ[k] = v
+    except Exception as e:
+        print(f"[WARN] Could not read .env: {e}")
+
+
+async def update_cloudflare_worker_redirect(target_url: str, backend: DroneShowWebBackend = None):
+    """
+    Update Cloudflare Worker (e.g. https://droneshow.ymori8143.workers.dev)
+    so the fixed QR code always 302-redirects to the latest trycloudflare.com URL.
+    """
+    _load_local_env()
+    account_id = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    api_token = os.environ.get("CF_API_TOKEN", "").strip()
+    cf_email = os.environ.get("CF_EMAIL", "ymori8143@gmail.com").strip() or "ymori8143@gmail.com"
+    worker_name = os.environ.get("CF_WORKER_NAME", "droneshow").strip() or "droneshow"
+    fixed_url = os.environ.get("CF_FIXED_URL", "https://droneshow.ymori8143.workers.dev").strip()
+
+    if not account_id or not api_token:
+        print("[INFO] Cloudflare Worker 自動更新スキップ: gcs/.env に CF_ACCOUNT_ID と CF_API_TOKEN を設定してください。")
+        return None
+
+    worker_js = (
+        "export default {\n"
+        "  async fetch(request) {\n"
+        f"    const target = new URL({json.dumps(target_url)});\n"
+        "    const incoming = new URL(request.url);\n"
+        "    target.pathname = incoming.pathname;\n"
+        "    target.search = incoming.search;\n"
+        "    return new Response(null, {\n"
+        "      status: 302,\n"
+        "      headers: {\n"
+        '        "Location": target.toString(),\n'
+        '        "Cache-Control": "no-store, no-cache, must-revalidate"\n'
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "};\n"
+    )
+    metadata = json.dumps({
+        "main_module": "worker.js",
+        "compatibility_date": "2024-01-01",
+    })
+
+    api_url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/scripts/{worker_name}"
+    # Global API Key (37文字の16進数) と API Token (Bearer) の両方に自動対応
+    is_global_key = bool(re.fullmatch(r"[0-9a-fA-F]{37}", api_token))
+    if is_global_key:
+        headers_list = [
+            {"X-Auth-Email": cf_email, "X-Auth-Key": api_token},
+            {"Authorization": f"Bearer {api_token}"},
+        ]
+    else:
+        headers_list = [
+            {"Authorization": f"Bearer {api_token}"},
+            {"X-Auth-Email": cf_email, "X-Auth-Key": api_token},
+        ]
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            last_status = 0
+            last_data = None
+            for headers in headers_list:
+                form = aiohttp.FormData()
+                form.add_field("metadata", metadata, content_type="application/json")
+                form.add_field("worker.js", worker_js, filename="worker.js", content_type="application/javascript+module")
+                async with session.put(api_url, headers=headers, data=form, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                    body_text = await resp.text()
+                    last_status = resp.status
+                    ok = resp.status == 200
+                    try:
+                        data = json.loads(body_text)
+                        ok = ok and bool(data.get("success"))
+                    except Exception:
+                        data = body_text
+                    last_data = data
+                    if ok:
+                        print("\n" + "=" * 72)
+                        print(f"  ★ 固定QRコードURL 自動更新完了!")
+                        print(f"  固定URL : {fixed_url}")
+                        print(f"  転送先  : {target_url}")
+                        print("=" * 72 + "\n")
+                        if backend:
+                            await backend.send_log(f"固定QRコード更新完了: {fixed_url} -> {target_url}", "log-ok")
+                        return fixed_url
+            print(f"[WARN] Cloudflare Worker 自動更新失敗 (HTTP {last_status}): {last_data}")
+            if backend:
+                await backend.send_log(f"Cloudflare Worker更新失敗 (HTTP {last_status})", "log-err")
+            return None
+    except Exception as e:
+        print(f"[WARN] Cloudflare Worker 自動更新エラー: {e}")
+        if backend:
+            await backend.send_log(f"Cloudflare Worker更新エラー: {e}", "log-err")
+        return None
+
+
 async def start_cloudflare_tunnel(backend: DroneShowWebBackend):
     """Starts cloudflared tunnel to expose local GCS to public HTTPS (4G/5G mobile viewers)."""
+    import shutil
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    cf_exe = os.path.join(base_dir, "cloudflared.exe")
-    if not os.path.exists(cf_exe):
+    candidates = [
+        os.path.join(base_dir, "cloudflared.exe"),
+        os.path.abspath(os.path.join(base_dir, "..", "..", "..", "cloudflared.exe")),
+        shutil.which("cloudflared") or "",
+    ]
+    cf_exe = next((p for p in candidates if p and os.path.exists(p)), None)
+    if not cf_exe:
         return None
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            cf_exe, "tunnel", "--url", f"http://localhost:{PORT}",
+            cf_exe, "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORT}",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -587,12 +722,16 @@ async def start_cloudflare_tunnel(backend: DroneShowWebBackend):
                 line_str = line.decode("utf-8", errors="ignore")
                 match = url_pattern.search(line_str)
                 if match and not backend.public_url:
-                    backend.public_url = match.group(0)
+                    tunnel_url = match.group(0)
+                    backend.public_url = tunnel_url
                     print("\n" + "=" * 72)
                     print("  ★ 4G/5G 観客用 スマホ公開URL (Cloudflare 安全HTTPSトンネル):")
-                    print(f"  URL: {backend.public_url}")
+                    print(f"  URL: {tunnel_url}")
                     print("  ※ お客さんはWi-Fi不要！ 4G/5Gのままカメラで上記URLを開くだけでOK！")
                     print("=" * 72 + "\n")
+                    fixed_url = await update_cloudflare_worker_redirect(tunnel_url, backend)
+                    if fixed_url:
+                        backend.public_url = fixed_url
                     await backend.broadcast({"type": "public_url", "url": backend.public_url})
 
         asyncio.create_task(read_stream(proc.stderr))

@@ -1,5 +1,5 @@
 #include <Arduino.h>
-// #include <ArduinoBLE.h> // Replaced with direct 2.4GHz ESB Radio driver
+#include "ShowEffects.h"
 
 // --- 2.4GHz ESB (Enhanced ShockBurst) Radio Configuration ---
 static const uint8_t  ESB_CHANNEL_OFFSET = 77;         // 2400 + 77 = 2477 MHz (Cleanest Band)
@@ -73,38 +73,27 @@ void init_esb_radio() {
 #include "src/common/mavlink.h"
 
 // ==============================================================================
-// XIAO_DroneShow.ino — 2026 Space Club Autonomous Drone Show Master Firmware
-// 【宇宙クラブ ドローンショー 2026 本番マスターファームウェア】
+// XIAO_DroneShow_ESB.ino — 2026 Space Club Autonomous Drone Show Firmware
+// 【宇宙クラブ ドローンショー 2026 本番用ファームウェア (2.4GHz ESB 通信版)】
 // 仕様:
-//   1. 本番フルショー自動進行 (SHOW_FULL_SEQUENCE):
-//      離陸(60cm) -> 安定ホバリング(3s) -> Act 1: 真円旋回(360°, 10s) -> 遷移ホバリング(2s)
-//      -> Act 2: 螺旋上昇(60->105cm, 10s) -> 上空ホバリング(2s) -> Act 3: 半円往復(12s)
-//      -> 最終ホバリング(2s) -> 自律接地ソフト着陸・即時自動DISARM
-//   2. 姿勢クローズドループ制御 (閉合誤差17cm・旋回誤差2.3°の神ロジック完全継承):
-//      ・前傾2.0°固定FF (44us) + 穏やかなP補正 (Iゲイン完全撤廃)
-//      ・チルト角スラスト増圧補正 (1/cos) によるバンク高度抜け完全ゼロ
-//      ・真のYaw角アンラップ積算制御による360°精密自動停止
-//   3. 単独マニューバ実行との完全両立 (CIRCLE, SPIRAL, VERT_ELLIPSE, LR1M, SEMICIRCLE)
-//   4. プロポCH6安全インターロック & スティック介入即時手動オーバーライド
-// ==============================================================================
-// 【8ウェイポイント(正八角形)通過方式 & 原点静止クローズドループ制御版】
-// 特徴:
-//   1. 水平円旋回を「8つのウェイポイント（正八角形）」で構成。
-//      各WPに半径15cm以内で到達するまで確実に前進・旋回し、内回りショートカットを完全排除。
-//   2. 最終WP通過後はスタート地点(0,0)へ減速アプローチし、原点誤差5cm以内で静止完了判定。
-//      タイマーによる強制終了を廃止したため、20cmのオーバーシュートがゼロになります。
+//   1. 本番フルショー自動進行 (SHOW_FULL_SEQUENCE / 121.03秒タイムライン):
+//      ・曲開始8.518秒後(SHOW押下)に即離陸(80cm) -> ホバリング(〜16.70s)
+//      -> 円旋回16s(〜33.06s) -> らせん上昇80->140cm(〜49.43s) -> 鉄琴ホバリング(〜65.79s)
+//      -> 演目①(パターン1:16s円 / 2:垂直sin波 / 3:垂直8の字, 〜82.15s)
+//      -> 8s時計回り(〜90.335s) -> 8s後退+左ヨー反時計回り(〜98.52s)
+//      -> らせん降下140->55cm(〜114.88s) -> 着陸・DISARM(〜120.03s) -> 地上消灯(〜121.03s)
+//   2. 16-LED (WS2812B D0ピン): ShowEffects.h (50fps, 輝度0.65) を音楽時刻に同期再生
+//   3. 目標半径・速度閉ループ制御 + LiDAR対地高度PID + チルト角スラスト補正 + ヨー整定
+//   4. 安全機能: CH6スイッチOFF緊急解除 / 過大傾斜(25°超)緊急解除
+//      ※ ショー中のホバリング(SHOW_HOVER_1 / SHOW_HOVER_GLOCK)は位置修正のスティック介入を許可
 // 東京理科大学 宇宙クラブ ドローンプロジェクト
 // ==============================================================================
-
-// BLE UART Service & Characteristics
-// (BLE UART replaced with 2.4GHz ESB Radio)
 
 // Hardware UART Pins: D6 (TX) -> FC RX, D7 (RX) -> FC TX, GND -> GND
 static const uint32_t USB_BAUD_RATE     = 115200;
 static const uint32_t FC_BAUD_RATE      = 115200;
 static const uint8_t  XIAO_SYSTEM_ID    = 255;
 static const uint8_t  XIAO_COMPONENT_ID = MAV_COMP_ID_ONBOARD_COMPUTER;
-static const char*    BLE_DEVICE_NAME   = "Drone_XIAO_1";
 
 // ArduCopter Flight Mode Definitions
 static const uint32_t COPTER_MODE_STABILIZE = 0;
@@ -112,6 +101,7 @@ static const uint32_t COPTER_MODE_ALT_HOLD  = 2;
 static const uint32_t COPTER_MODE_GUIDED    = 4;
 static const uint32_t COPTER_MODE_LOITER    = 5;
 static const uint32_t COPTER_MODE_LAND      = 9;
+static const uint32_t COPTER_MODE_FLIP      = 14;
 
 // RC Channel Switch & Thresholds (CH6)
 static const uint8_t  MODE_SWITCH_CHANNEL        = 6;
@@ -128,14 +118,14 @@ Adafruit_NeoPixel statusLed(NUM_STATUS_LEDS, STATUS_LED_PIN, NEO_GRB + NEO_KHZ80
 static const uint16_t TARGET_HOVER_ALT_CM        = 80; // ホバリング目標高度 80cm
 static const uint16_t FLOW_TAKEOFF_ENGAGE_ALT_CM = 15;
 static const uint8_t  FLOW_TAKEOFF_MIN_QUALITY   = 35; // 暗所環境(FlowQual 35〜48)でも確実にLOITER移行できるよう最適化
-static const uint16_t TAKEOFF_THROTTLE_PWM       = 1650;
+uint16_t takeoffThrottlePwm = 1700; // 離陸初期固定PWM (ESBコマンド TK_PWM で変更可)
 static const uint32_t TAKEOFF_TIMEOUT_MS         = 10000;
-static const uint32_t HOVER_DURATION_MS          = 8000;  // マニューバ終了後のホバリングは8秒で自動着陸（バッテリー過放電防止）
+static const uint32_t HOVER_DURATION_MS          = 8000;  // (未使用: 以前は8秒後自動着陸用、現在はLOITER_HOVERを維持)
 static const uint16_t TOUCHDOWN_ALT_CM           = 6;
 static const uint32_t SENSOR_TIMEOUT_MS          = 1000;
 static const uint32_t HEARTBEAT_TIMEOUT_MS       = 2500;
 static const uint32_t RC_TIMEOUT_MS              = 500;
-static const uint16_t RC_OVERRIDE_THRESHOLD_US   = 250; // スティック介入閾値 (250us: 意図的なパイロット操作のみを確実に検知)
+static const uint16_t RC_OVERRIDE_THRESHOLD_US   = 250; // (未使用: 実際の介入判定は checkStickIntervention() 内の 100us/200us を使用)
 
 // ==============================================================================
 // 閉ループ制御パラメータ
@@ -145,10 +135,10 @@ static const float    VEL_TO_PWM_XY              = 170.0f; // 目標速度 -> PW
 static const int16_t  LOITER_STICK_DZ_US         = 24;     // 不感帯補正
 static const int16_t  MAX_MANEUVER_HORIZ_PWM     = 90;     // 最大PWM制限
 
-static const float    POS_KP_Z_CMS               = 1.85f; // 高度追従・沈み込み抑制を強化 (旧: 1.50f)
+float                 posKpZ                     = 2.60f; // 高度Pゲイン (ESBコマンド Z_PID で変更可)
 static const float    VEL_TO_PWM_Z               = 2.00f; // 昇降速度->PWM変換感度 (旧: 1.80f)
 static const int16_t  THR_STICK_DZ_US            = 42;
-static const int16_t  MAX_MANEUVER_VERT_PWM      = 170;   // 最大PWM制限 (旧: 130, 140cmらせん上昇用余裕確保)
+int16_t               maxManeuverVertPwm         = 280;   // 最大PWM制限 (ESBコマンド Z_MAX で変更可, 最大1780)
 
 static const uint16_t MAX_SAFE_ALT_CM            = 160;   // 80cmホバリング+60cm上昇に余裕を持たせる
 static const uint16_t MIN_SAFE_MANEUVER_ALT_CM   = 38;
@@ -191,29 +181,39 @@ enum class AutoState : uint8_t {
   MANEUVER_ATT_CIRCLE   = 11,
   MANEUVER_YAW_TEST     = 12,
   SHOW_FULL_SEQUENCE    = 13, // ★ 本番フル自動ドローンショーシーケンス
-  MANEUVER_RETURN_ORIGIN = 14 // ★ 原点（開始位置・ホーム）自動復帰
+  MANEUVER_RETURN_ORIGIN = 14, // ★ 原点（開始位置・ホーム）自動復帰
+  MANEUVER_FLIP          = 15  // ★ ArduCopter FLIPモードによる自動宙返り
 };
 
-// --- 本番フルショー進行フェーズ (ShowPhase: 121秒音楽完全同期構成) ---
+// --- 宙返り (FLIP) 状態管理変数 ---
+uint8_t  flipPhase          = 0;     // 0: ALT_HOLD切替待機, 1: FLIP実行中, 2: 復帰整定
+uint32_t flipPhaseStartMs   = 0;
+bool     flipModeEntered    = false;
+float    flipReturnAltCm    = 120.0f;
+
+// --- 本番フルショー進行フェーズ (ShowPhase: 121.03秒 最終確定版) ---
 enum class ShowPhase : uint8_t {
   SHOW_IDLE         = 0,
-  SHOW_WAIT_GROUND  = 1,  // 0〜8秒: 地上待機 (消灯)
-  SHOW_TAKEOFF      = 2,  // 8〜16秒: 離陸上昇 (80cm)
-  SHOW_HOVER_1      = 3,  // 8〜16秒後半: 離陸後ホバリング
-  SHOW_ATT_CIRCLE   = 4,  // 16〜32秒: 円旋回 (R=1.0m, 16秒1周, 80cm)
-  SHOW_SPIRAL       = 5,  // 32〜48秒: らせん上昇 (80cm -> 140cm, 16秒1周)
-  SHOW_HOVER_GLOCK  = 6,  // 48〜64秒: 鉄琴パート静止ホバリング (140cm)
-  SHOW_CIRCLE_2     = 7,  // 64〜80秒: 追加の円旋回① (140cm, 16秒1周)
-  SHOW_CIRCLE_3     = 8,  // 80〜96秒: 追加の円旋回② (140cm, 16秒1周)
-  SHOW_LEFT_RIGHT   = 9,  // 96〜104秒: 左右に揺れる (140cm, 8秒)
-  SHOW_SPIRAL_DOWN  = 10, // 104〜116秒: らせん降下 (140cm -> 55cm, 12秒1周)
-  SHOW_LANDING      = 11, // 116〜120秒: 着陸 (55cm -> 接地)
-  SHOW_COMPLETE     = 12  // 120〜121秒: 地上静止・DISARM・フェードアウト消灯
+  SHOW_WAIT_GROUND  = 1,  // 0〜8.52秒: 地上で待機 (冒頭8カウント消灯)
+  SHOW_TAKEOFF      = 2,  // 8.52〜16.70秒前半: 離陸上昇 (80cm)
+  SHOW_HOVER_1      = 3,  // 8.52〜16.70秒後半: 離陸後ホバリング
+  SHOW_ATT_CIRCLE   = 4,  // 16.70〜33.06秒: 円旋回 (R=1.0m, 16.36秒1周, 80cm)
+  SHOW_SPIRAL       = 5,  // 33.06〜49.43秒: らせん上昇・前半/後半 (80cm -> 140cm, 16.37秒1周)
+  SHOW_HOVER_GLOCK  = 6,  // 49.43〜65.79秒: ホバリングしてLEDで魅せる + ホバリング継続 (140cm)
+  SHOW_CIRCLE_2     = 7,  // 65.79〜82.15秒: 円旋回① (パターン1: 16秒円 / パターン2: 垂直sin波2波長往復 / パターン3: 垂直8の字)
+  SHOW_CIRCLE_3_CW  = 8,  // 82.15〜90.335秒: 円旋回②前半 (8秒円旋回・時計回りに1周)
+  SHOW_CIRCLE_3_CCW = 9,  // 90.335〜98.52秒: 円旋回②後半 (8秒円旋回・反時計回りに1周)
+  SHOW_SPIRAL_DOWN  = 10, // 98.52〜114.88秒: らせん降下 (140cm -> 55cm, 16.36秒1周)
+  SHOW_LANDING      = 11, // 114.88〜120.03秒: 着陸 (55cm -> 接地)
+  SHOW_COMPLETE     = 12  // 120.03〜121.03秒: 地上で静止・約120.03秒から消灯
 };
 
-ShowPhase showPhase = ShowPhase::SHOW_IDLE;
+ShowPhase showPhase       = ShowPhase::SHOW_IDLE;
+uint8_t   showPatternMode = 1; // 65.79〜82.15秒のパターン選択 (1: 16秒円旋回, 2: 垂直sin波2波長往復, 3: 垂直8の字)
 uint32_t  showStartMs      = 0; // 曲開始 (SHOW開始) の絶対基準時刻
 uint32_t  showPhaseStartMs = 0;
+bool      ledTestActive    = false; // 地上LED単体テスト (SHOW演出50fps再生)
+uint32_t  ledTestStartMs   = 0;
 
 // --- ホーム（離陸原点）および原点復帰用パラメータ ---
 float    homeOriginX          = 0.0f;
@@ -224,7 +224,7 @@ uint32_t returnSettledStartMs = 0;
 // --- 姿勢クローズドループ円旋回 (ATT_CIRCLE / SPIRAL) パラメータ ---
 float    targetCircleRadiusM     = 1.0f;    // 目標旋回半径 (m)
 float    targetCirclePeriodS     = 8.0f;    // 1周にかかる時間 (秒, 正=右旋回, 負=左旋回)
-float    attCircleTargetPitchDeg = 2.0f;    // (半円・ショー用互換) 目標前傾ピッチ角
+float    attCircleTargetPitchDeg = 2.0f;    // 半円往復(SEMICIRCLE)用の目標前傾ピッチ角 (※ショー本番は速度閉ループ制御を使用)
 float    attCircleTargetYawRate  = 45.0f;   // 目標旋回角速度 (deg/s, 右旋回=正)
 float    attCircleTargetAngleDeg = 360.0f;  // 目標総旋回角度 (1周=360度)
 uint32_t attCircleDurationMs     = 14000;   // 安全タイムアウト時間 (ms, 360/rate + マージン)
@@ -235,8 +235,8 @@ bool     isYawAligning           = false;   // 旋回終了後・開始前ヨー
 uint32_t yawAlignStartMs         = 0;       // ヨー整定開始時刻 (ms)
 uint32_t yawAlignSettledMs       = 0;       // ±2度以内到達時刻 (ms)
 
-// --- 姿勢制御スパイラル上昇 (SPIRAL) & 半円往復 (SEMICIRCLE) パラメータ ---
-float    spiralClimbCm           = 45.0f;   // 上昇螺旋の上昇高度 (cm, 60cm -> 105cm)
+// --- スパイラル上昇 (SPIRAL) & 半円往復 (SEMICIRCLE) パラメータ ---
+float    spiralClimbCm           = 60.0f;   // 上昇螺旋の上昇高度 (cm, デフォルト 80cm -> 140cm)
 uint8_t  semicirclePhase         = 0;       // 0: 往路(180度旋回), 1: 頂点静止(1.5秒), 2: 復路(-180度旋回)
 uint32_t semicirclePhaseStartMs  = 0;       // フェーズ開始時刻 (ms)
 
@@ -252,10 +252,12 @@ float    yawTestMaxDriftM       = 0.0f;   // 旋回中の最大水平位置ド�
 uint32_t yawTestSettledStartMs  = 0;      // 目標到達整定開始時刻
 
 // --- LiDAR PID高度制御パラメータ ---
-static float    altIntegralCm    = 0.0f;   // 高度誤差の積分値 (cm)
-static float    prevTrueAltCm    = 0.0f;   // 前回真の鉛直高度 (D項微分計算用)
-static uint32_t lastAltControlMs = 0;     // 前回制御実行時刻 (ms)
-static const float POS_KD_Z_CMS  = 0.35f;  // 昇降速度Dゲイン (離陸時の過剰ブレーキによる沈み込みを軽減)
+static float    altIntegralCm        = 0.0f;  // 高度誤差の積分値 (cm)
+static float    prevTrueAltCm        = 0.0f;  // 前回真の鉛直高度 (D項微分計算用)
+static float    filteredClimbRateCmS = 0.0f;  // ローパス済み昇降速度 (cm/s)
+static uint32_t lastAltControlMs     = 0;     // 前回制御実行時刻 (ms)
+float           posKiZ               = 0.90f; // 高度Iゲイン (ESBコマンド Z_PID で変更可)
+float           posKdZ               = 0.60f; // 高度Dゲイン (ESBコマンド Z_PID で変更可)
 
 AutoState currentState    = AutoState::STANDBY_GROUND;
 AutoState pendingManeuver = AutoState::STANDBY_GROUND;
@@ -316,7 +318,7 @@ uint16_t distanceCm    = 0;
 float    maneuverOriginX     = 0.0f;
 float    maneuverOriginY     = 0.0f;
 float    maneuverOriginYaw   = 0.0f;
-float    maneuverOriginAltCm = 60.0f;
+float    maneuverOriginAltCm = 80.0f;
 
 // ウェイポイント追従用インデックス & 経由点静止(速度0)制御
 uint8_t  currentWpIdx        = 1;
@@ -348,6 +350,10 @@ uint32_t lastThrottleSendMs     = 0;
 bool     telemetryRequested     = false;
 bool     flowTakeoffEngaged     = false;
 bool     switchWasOn            = false;
+uint32_t lowFlowStartMs         = 0;
+bool     flowFailsafeHoverActive = false;
+uint32_t flowFailsafeStartMs    = 0;
+float    flowFailsafeAltCm      = 80.0f;
 
 bool fcFresh()    { return lastHeartbeatMs && (millis() - lastHeartbeatMs < HEARTBEAT_TIMEOUT_MS); }
 bool fcArmed()    { return (fcBaseMode & MAV_MODE_FLAG_SAFETY_ARMED) != 0; }
@@ -366,6 +372,7 @@ bool isManeuverState(AutoState st) {
          st == AutoState::MANEUVER_ATT_CIRCLE ||
          st == AutoState::MANEUVER_YAW_TEST ||
          st == AutoState::MANEUVER_RETURN_ORIGIN ||
+         st == AutoState::MANEUVER_FLIP ||
          st == AutoState::SHOW_FULL_SEQUENCE;
 }
 
@@ -487,7 +494,7 @@ void captureManeuverOrigin()
   maneuverOriginX     = localX;
   maneuverOriginY     = localY;
   maneuverOriginYaw   = actualYawRad;
-  // 目標高度は厳密に TARGET_HOVER_ALT_CM (60.0cm) を基準にする（オーバーシュートによる高度上昇の連鎖を防止）
+  // 目標高度は厳密に TARGET_HOVER_ALT_CM (80.0cm) を基準にする（オーバーシュートによる高度上昇の連鎖を防止）
   maneuverOriginAltCm = (float)TARGET_HOVER_ALT_CM;
   currentWpIdx        = 1; // 最初のWPへ向かう
   isWpHolding         = false;
@@ -509,10 +516,16 @@ void captureManeuverOrigin()
 
 void changeState(AutoState newState, const char* label)
 {
+  if (newState == AutoState::STANDBY_GROUND || newState == AutoState::TOUCHDOWN_DISARM ||
+      newState == AutoState::ABORT_MANUAL_OVERRIDE || newState == AutoState::CONTROLLED_DESCENT) {
+    lowFlowStartMs          = 0;
+    flowFailsafeHoverActive = false;
+  }
   if (newState == AutoState::STANDBY_GROUND || newState == AutoState::TOUCHDOWN_DISARM) {
-    altIntegralCm    = 0.0f;
-    prevTrueAltCm    = 0.0f;
-    lastAltControlMs = 0;
+    altIntegralCm        = 0.0f;
+    prevTrueAltCm        = 0.0f;
+    filteredClimbRateCmS = 0.0f;
+    lastAltControlMs     = 0;
   }
   if (newState == AutoState::TAKEOFF_CLIMB) {
     homeOriginX   = localX;
@@ -532,122 +545,61 @@ void changeState(AutoState newState, const char* label)
   Serial.print("[STATE CHANGE] -> "); Serial.println(label);
 }
 
-void updateShowChoreographyLed(float t)
+void updateShowChoreographyLed(double t)
 {
-  // 121秒タイムライン完全同期 16-LED アニメーション
-  statusLed.clear();
-  if (t < 8.52f || (t >= 15.0f && t < 16.0f) || t >= 121.0f) {
-    // 0〜8.52s, 15〜16s, 121s〜: 消灯
-  } else if (t < 12.5f) {
-    // 8.52〜12.5s: 青い粒と余光
-    uint8_t head = ((uint32_t)(t * 4.0f)) % NUM_STATUS_LEDS;
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      if (i == head || i == (head + 8) % NUM_STATUS_LEDS) statusLed.setPixelColor(i, statusLed.Color(40, 140, 255));
-      else statusLed.setPixelColor(i, statusLed.Color(0, 15, 60));
-    }
-  } else if (t < 15.0f) {
-    // 12.5〜15.0s: 白いきらめき
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      bool spark = (((uint32_t)(t * 20.0f) + i * 5) % 4) == 0;
-      statusLed.setPixelColor(i, spark ? statusLed.Color(255, 255, 255) : statusLed.Color(30, 50, 90));
-    }
-  } else if (t < 32.0f) {
-    // 16〜32s: じんわり広がる光の波
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      float wave = 0.5f + 0.5f * sinf(t * 2.5f - (float)i * 0.4f);
-      statusLed.setPixelColor(i, statusLed.Color(0, (uint8_t)(160 * wave), (uint8_t)(255 * wave)));
-    }
-  } else if (t < 48.0f) {
-    // 32〜48s: 水色・青・青紫の追いかけ
-    uint8_t offset = ((uint32_t)(t * 10.0f)) % NUM_STATUS_LEDS;
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      uint8_t p = (i + offset) % 6;
-      if (p < 2) statusLed.setPixelColor(i, statusLed.Color(0, 230, 255));       // 水色
-      else if (p < 4) statusLed.setPixelColor(i, statusLed.Color(0, 60, 255));   // 青
-      else statusLed.setPixelColor(i, statusLed.Color(120, 0, 255));             // 青紫
-    }
-  } else if (t < 49.43f) {
-    // 48〜49.43s: 鉄琴直前の静かな薄青
-    statusLed.fill(statusLed.Color(20, 40, 90), 0, NUM_STATUS_LEDS);
-  } else if (t < 61.70f) {
-    // 49.43〜61.70s: 修正済みの鉄琴の白い点灯
-    statusLed.fill(statusLed.Color(255, 255, 255), 0, NUM_STATUS_LEDS);
-  } else if (t < 64.0f) {
-    // 61.70〜64.0s: 鉄琴後の余韻フェード
-    float fade = 1.0f - (t - 61.70f) / 2.30f;
-    uint8_t v = (uint8_t)(255.0f * constrain(fade, 0.1f, 1.0f));
-    statusLed.fill(statusLed.Color(v, v, v), 0, NUM_STATUS_LEDS);
-  } else if (t < 80.0f) {
-    // 64〜80s: 左右の掛け合い -> 全周へ広がる光 -> 二つの彗星
-    if (t < 70.0f) {
-      bool leftOn = (((uint32_t)(t * 4.0f)) % 2) == 0;
-      for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-        bool isLeft = (i < NUM_STATUS_LEDS / 2);
-        statusLed.setPixelColor(i, (isLeft == leftOn) ? statusLed.Color(0, 200, 255) : statusLed.Color(10, 10, 40));
-      }
-    } else if (t < 75.0f) {
-      float wave = 0.5f + 0.5f * sinf(t * 4.0f);
-      statusLed.fill(statusLed.Color((uint8_t)(80 * wave), (uint8_t)(220 * wave), 255), 0, NUM_STATUS_LEDS);
-    } else {
-      uint8_t c1 = ((uint32_t)(t * 14.0f)) % NUM_STATUS_LEDS;
-      uint8_t c2 = (c1 + 8) % NUM_STATUS_LEDS;
-      statusLed.setPixelColor(c1, statusLed.Color(255, 255, 255));
-      statusLed.setPixelColor((c1 + 15) % 16, statusLed.Color(0, 150, 255));
-      statusLed.setPixelColor(c2, statusLed.Color(255, 220, 100));
-      statusLed.setPixelColor((c2 + 15) % 16, statusLed.Color(0, 150, 255));
-    }
-  } else if (t < 96.0f) {
-    // 80〜96s: 二つの彗星 -> 花びら -> 呼吸する光 -> 左右の光
-    if (t < 84.0f) {
-      uint8_t c1 = ((uint32_t)(t * 14.0f)) % NUM_STATUS_LEDS;
-      uint8_t c2 = (c1 + 8) % NUM_STATUS_LEDS;
-      statusLed.setPixelColor(c1, statusLed.Color(255, 255, 255));
-      statusLed.setPixelColor(c2, statusLed.Color(0, 200, 255));
-    } else if (t < 88.0f) {
-      for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-        statusLed.setPixelColor(i, (i % 2 == 0) ? statusLed.Color(255, 100, 200) : statusLed.Color(80, 120, 255));
-      }
-    } else if (t < 92.0f) {
-      float breath = 0.25f + 0.75f * (0.5f + 0.5f * sinf(t * 3.0f));
-      statusLed.fill(statusLed.Color((uint8_t)(180 * breath), (uint8_t)(230 * breath), (uint8_t)(255 * breath)), 0, NUM_STATUS_LEDS);
-    } else {
-      bool leftOn = (((uint32_t)(t * 5.0f)) % 2) == 0;
-      for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-        statusLed.setPixelColor(i, ((i < 8) == leftOn) ? statusLed.Color(255, 180, 60) : statusLed.Color(0, 120, 255));
-      }
-    }
-  } else if (t < 104.0f) {
-    // 96〜104s: 左右の光 -> 大きな光の波
-    float wave = 0.5f + 0.5f * sinf(t * 4.5f);
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      statusLed.setPixelColor(i, (i < 8) ? statusLed.Color(255, (uint8_t)(180 * wave), 40) : statusLed.Color(0, (uint8_t)(220 * wave), 255));
-    }
-  } else if (t < 120.0f) {
-    // 104〜120s: 光の波 -> フィナーレ継続
-    uint8_t offset = ((uint32_t)(t * 12.0f)) % NUM_STATUS_LEDS;
-    for (uint8_t i = 0; i < NUM_STATUS_LEDS; i++) {
-      uint8_t p = (i + offset) % 4;
-      if (p == 0) statusLed.setPixelColor(i, statusLed.Color(255, 255, 255));
-      else if (p == 1) statusLed.setPixelColor(i, statusLed.Color(255, 200, 60));
-      else statusLed.setPixelColor(i, statusLed.Color(0, 220, 255));
-    }
-  } else {
-    // 120〜121s: 曲末フェードアウト
-    float fade = 1.0f - constrain(t - 120.0f, 0.0f, 1.0f);
-    uint8_t v = (uint8_t)(255.0f * fade);
-    statusLed.fill(statusLed.Color(v, v, v), 0, NUM_STATUS_LEDS);
+  // WS2812B_Music_Show 確定版レンダラー (ShowEffects.h / 50fps / 輝度 0.65) をそのまま使用
+  LedShow::Rgb frame[LedShow::kLedCount];
+  LedShow::renderFrame(t, frame, 0.65);
+  for (uint8_t i = 0; i < LedShow::kLedCount && i < NUM_STATUS_LEDS; i++) {
+    statusLed.setPixelColor(i, frame[i].r, frame[i].g, frame[i].b);
   }
-  noInterrupts();
+  // nRF52840版Adafruit_NeoPixelはNRF_PWM0のEasyDMA + Mbed malloc/yieldを使用するためnoInterrupts()禁止
   statusLed.show();
-  interrupts();
 }
 
 void updateLed()
 {
   static uint32_t lastLedUpdateMs = 0;
   static uint32_t lastShownColor  = 0xFFFFFFFF;
-  if (millis() - lastLedUpdateMs < 50) return; // 20Hzで状態チェック
+  static bool     fullShowBrightness = false;
+
+  if (currentState != AutoState::STANDBY_GROUND || fcArmed()) {
+    ledTestActive = false;
+  }
+
+  bool isShowLedPlaying = (currentState == AutoState::SHOW_FULL_SEQUENCE) ||
+                          (currentState == AutoState::STANDBY_GROUND && ledTestActive);
+  uint32_t intervalMs = isShowLedPlaying ? 20 : 50; // ショー・LEDテスト中は50fps (20ms)
+  if (millis() - lastLedUpdateMs < intervalMs) return;
   lastLedUpdateMs = millis();
+
+  if (isShowLedPlaying) {
+    double tShow = 0.0;
+    if (currentState == AutoState::SHOW_FULL_SEQUENCE) {
+      tShow = (double)(millis() - showStartMs) / 1000.0;
+    } else {
+      tShow = LedShow::kLedStart + (double)(millis() - ledTestStartMs) / 1000.0;
+      if (tShow >= LedShow::kDuration) {
+        ledTestActive = false;
+      }
+    }
+    if (currentState == AutoState::SHOW_FULL_SEQUENCE || ledTestActive) {
+      if (!fullShowBrightness) {
+        // ShowEffects.h側の輝度(0.65)を二重減光しないようフルスケール(255)に設定
+        statusLed.setBrightness(255);
+        fullShowBrightness = true;
+      }
+      updateShowChoreographyLed(tShow);
+      lastShownColor = 0xFFFFFFFE; // ショー/テスト終了後に通常状態色へ戻るようリセット
+      return;
+    }
+  }
+
+  if (fullShowBrightness) {
+    statusLed.setBrightness(STATUS_LED_BRIGHTNESS);
+    fullShowBrightness = false;
+    lastShownColor = 0xFFFFFFFF;
+  }
 
   uint32_t c = 0;
   switch (currentState) {
@@ -684,13 +636,8 @@ void updateLed()
     case AutoState::MANEUVER_RETURN_ORIGIN:
       if (((millis() / 200) % 2) == 0) c = statusLed.Color(255, 255, 255); // 原点復帰中: 白色点滅
       break;
-    case AutoState::SHOW_FULL_SEQUENCE: {
-      // ★ 本番ドローンショー 121秒タイムライン完全同期LED演出 (16LED個別アニメーション)
-      float tShow = (float)(millis() - showStartMs) / 1000.0f;
-      updateShowChoreographyLed(tShow);
-      lastShownColor = 0xFFFFFFFE; // ショー終了後に通常状態色へ戻るようリセット
-      return;
-    }
+    case AutoState::SHOW_FULL_SEQUENCE:
+      return; // 上の isShowLedPlaying ブロックで処理済み
 
     case AutoState::CONTROLLED_DESCENT:
       if (((millis() / 250) % 2) == 0) c = statusLed.Color(255, 255, 0);
@@ -703,13 +650,11 @@ void updateLed()
       break;
   }
 
-  // 色が変化したときだけ割り込み禁止で確実にWS2812Bへ送信する（Mbed OS割り込み干渉による色固まり防止）
+  // 色が変化したときだけWS2812Bへ送信する
   if (c != lastShownColor) {
     lastShownColor = c;
     statusLed.fill(c, 0, NUM_STATUS_LEDS);
-    noInterrupts();
     statusLed.show();
-    interrupts();
   }
 }
 
@@ -803,7 +748,7 @@ void startOrQueueManeuver(AutoState maneuverState, const char* label)
 // ==============================================================================
 // LiDAR対地高度 閉ループPI制御器 (LiDAR Rangefinder Closed-Loop PI Altitude Controller)
 // 姿勢角コサイン補正付き: 機体が傾いた時のレーザー斜め伸びを補正し、真の鉛直高度を制御
-// 積分動作(I項)付き: 定常偏差(オフセット)をゼロにし、目標高度60cmにピタリと収束させる
+// 積分動作(I項)付き: 定常偏差(オフセット)をゼロにし、指定した目標高度(targetAltCm)にピタリと収束させる
 // 制御量: trueAltCm = distanceCm * cos(roll) * cos(pitch) (cm)
 // 目標量: targetAltCm (cm)
 // ==============================================================================
@@ -832,11 +777,14 @@ uint16_t computeThrottlePwmFromLidar(float targetAltCm, float ffVelUpCmS)
   // 制御量(真の鉛直高度)と目標量の誤差 (cm)
   float errAltCm = clampedTargetAltCm - trueAltCm;
 
-  // 昇降速度の算出 (D項: オーバーシュート抑制)
-  float climbRateActCmS = 0.0f;
+  // 昇降速度の算出 (D項: ローパス+クランプでLiDAR単発スパイクによる誤ブレーキを防止)
   if (prevTrueAltCm > 0.0f) {
-    climbRateActCmS = (trueAltCm - prevTrueAltCm) / dt;
+    float rawClimbCmS = constrain((trueAltCm - prevTrueAltCm) / dt, -120.0f, 120.0f);
+    filteredClimbRateCmS = 0.55f * rawClimbCmS + 0.45f * filteredClimbRateCmS;
+  } else {
+    filteredClimbRateCmS = 0.0f;
   }
+  float climbRateActCmS = filteredClimbRateCmS;
   prevTrueAltCm = trueAltCm;
 
   // 積分動作 (アンチワインドアップ: 誤差±30cm以内の時のみ積分し、±45cmに拡大して沈み込みを抑制)
@@ -849,7 +797,7 @@ uint16_t computeThrottlePwmFromLidar(float targetAltCm, float ffVelUpCmS)
   }
 
   // PID制御による目標昇降速度指令 (cm/s)
-  float cmdVelUpCmS = ffVelUpCmS + (POS_KP_Z_CMS * errAltCm) + (0.80f * altIntegralCm) - (POS_KD_Z_CMS * climbRateActCmS);
+  float cmdVelUpCmS = ffVelUpCmS + (posKpZ * errAltCm) + (posKiZ * altIntegralCm) - (posKdZ * climbRateActCmS);
 
   // 沈み込み抑制: 急降下しすぎて目標高度を大きく下回るのを防ぐため降下速度指令を制限
   if (currentState == AutoState::TAKEOFF_CLIMB ||
@@ -859,19 +807,21 @@ uint16_t computeThrottlePwmFromLidar(float targetAltCm, float ffVelUpCmS)
     if (cmdVelUpCmS < -25.0f) cmdVelUpCmS = -25.0f; // 通常飛行中の降下は穏やかに制限
   }
 
+  // 目標付近での±42usバタつきを防ぐため、低速域は不感帯オフセットを滑らかに補間
   int16_t dThrPwm = 0;
-  if (fabsf(cmdVelUpCmS) > 1.5f) {
-    int16_t signUp = (cmdVelUpCmS > 0.0f) ? 1 : -1;
-    dThrPwm = signUp * THR_STICK_DZ_US + (int16_t)(cmdVelUpCmS * VEL_TO_PWM_Z);
-    if (dThrPwm >  MAX_MANEUVER_VERT_PWM) dThrPwm =  MAX_MANEUVER_VERT_PWM;
-    if (dThrPwm < -MAX_MANEUVER_VERT_PWM) dThrPwm = -MAX_MANEUVER_VERT_PWM;
+  if (fabsf(cmdVelUpCmS) > 0.8f) {
+    float dzWeight = constrain(fabsf(cmdVelUpCmS) / 15.0f, 0.0f, 1.0f);
+    int16_t dzOffset = (int16_t)((cmdVelUpCmS > 0.0f ? 1.0f : -1.0f) * (float)THR_STICK_DZ_US * dzWeight);
+    dThrPwm = dzOffset + (int16_t)(cmdVelUpCmS * VEL_TO_PWM_Z);
+    if (dThrPwm >  maxManeuverVertPwm) dThrPwm =  maxManeuverVertPwm;
+    if (dThrPwm < -maxManeuverVertPwm) dThrPwm = -maxManeuverVertPwm;
   }
 
   // チルト角に応じたスラスト増圧補正 (旋回バンク・前傾による鉛直揚力抜け防止)
   int16_t tiltThrustPwm = 0;
   if (cosTilt < 0.995f) {
     // 傾きによる推力低下分を補うため、(1/cosTilt - 1) に比例したスラストオフセットを加算
-    // 例: cosTilt=0.98 (約11度傾き) -> (1/0.98 - 1) * 600us ≈ +12us
+    // 例: cosTilt=0.98 (約11度傾き) -> (1/0.98 - 1) * 650us ≈ +13us
     float tiltFactor = (1.0f / cosTilt) - 1.0f;
     tiltThrustPwm = (int16_t)(tiltFactor * 650.0f);
     if (tiltThrustPwm > 70) tiltThrustPwm = 70; // 最大補正リミット
@@ -879,8 +829,8 @@ uint16_t computeThrottlePwmFromLidar(float targetAltCm, float ffVelUpCmS)
 
   // 上下限安全リミット (真の鉛直高度基準)
   int16_t totalThrPwm = dThrPwm + tiltThrustPwm;
-  if (totalThrPwm >  MAX_MANEUVER_VERT_PWM) totalThrPwm =  MAX_MANEUVER_VERT_PWM;
-  if (totalThrPwm < -MAX_MANEUVER_VERT_PWM) totalThrPwm = -MAX_MANEUVER_VERT_PWM;
+  if (totalThrPwm >  maxManeuverVertPwm) totalThrPwm =  maxManeuverVertPwm;
+  if (totalThrPwm < -maxManeuverVertPwm) totalThrPwm = -maxManeuverVertPwm;
 
   if (trueAltCm >= (float)MAX_SAFE_ALT_CM && totalThrPwm > 0)          totalThrPwm = 0;
   if (trueAltCm <= (float)MIN_SAFE_MANEUVER_ALT_CM && totalThrPwm < 0) totalThrPwm = 0;
@@ -928,7 +878,7 @@ bool runYawAlignToOriginStep(float targetAltCm)
 
 // 目標水平前進速度 (m/s) に応じた LOITER Pitch PWM 計算 (実測FF + オプティカルフロー速度P制御)
 // ==============================================================================
-uint16_t computePitchCmdFromTargetSpeed(float targetSpeedMS)
+uint16_t computePitchCmdFromTargetSpeed(float targetSpeedMS, bool reverse = false)
 {
   float actualSpeedMS = 0.0f;
   if (posFresh() && isfinite(localVx) && isfinite(localVy)) {
@@ -936,11 +886,13 @@ uint16_t computePitchCmdFromTargetSpeed(float targetSpeedMS)
   }
   float speedErrMS = targetSpeedMS - actualSpeedMS;
   float ffOffset   = 40.0f + targetSpeedMS * 137.0f; // 40us(不感帯) + 137us/(m/s)
-  float pOffset    = 65.0f * speedErrMS;             // オプティカルフロー速度フィードバック
+  // FlowQual < 45 時はノイズによるピッチ暴れを防ぐため速度Pゲインを抑制しFF主体にする
+  float speedKp    = (flowQuality < 45) ? 15.0f : 65.0f;
+  float pOffset    = speedKp * speedErrMS;             // オプティカルフロー速度フィードバック
   float pitchPwmOffset = ffOffset + pOffset;
   if (pitchPwmOffset > 220.0f) pitchPwmOffset = 220.0f;
   if (pitchPwmOffset <  20.0f) pitchPwmOffset =  20.0f;
-  return (uint16_t)(1500.0f - pitchPwmOffset);
+  return reverse ? (uint16_t)(1500.0f + pitchPwmOffset) : (uint16_t)(1500.0f - pitchPwmOffset);
 }
 
 // 3次元閉ループ位置制御 (3D Closed-Loop Position Trajectory Tracker)
@@ -1016,7 +968,7 @@ void executeActiveManeuver()
 
       // --- 経由点で一時静止中（速度0・ブレーキ）の処理 ---
       if (isWpHolding) {
-        // 水平スティック中立(1500)で強制ブレーキ、高度はLiDAR情報に基づき厳格に60cmをキープ！
+        // 水平スティック中立(1500)で強制ブレーキ、高度はLiDAR情報に基づき目標高度(80cm)をキープ！
         uint16_t holdThrPwm = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
         sendRcChannelsOverride(1500, 1500, holdThrPwm, 65535);
 
@@ -1082,10 +1034,10 @@ void executeActiveManeuver()
 
     case AutoState::MANEUVER_SPIRAL: {
       // ==============================================================
-      // ② 姿勢制御スパイラル上昇 (SPIRAL)
-      //    ・大成功した ATT_CIRCLE の姿勢制御（前傾2度FF＋ヨー36deg/s＋チルト補正スラスト）を完全継承
-      //    ・1周（360度）旋回しながら、高度を 60cm -> 105cm (+45cm) へ滑らかに上昇
-      //    ・360度到達でピタッと高度105cmにて LOITER_HOVER へ安全復帰！
+      // ② 目標半径・速度制御スパイラル上昇 (SPIRAL)
+      //    ・オプティカルフロー前進速度閉ループ (targetCircleRadiusM, targetCirclePeriodS) + ヨー角速度閉ループ制御
+      //    ・1周（360度）旋回しながら、基準高度(80cm)から +spiralClimbCm (デフォルト +60cm -> 140cm) へ滑らかに上昇
+      //    ・360度到達(予測ヨーブレーキ適用)で開始前Yawへ整定後、LOITER_HOVER へ安全復帰！
       // ==============================================================
       float curYawRad = actualYawRad;
       float dYawStepRad = curYawRad - attCirclePrevYawRad;
@@ -1102,8 +1054,10 @@ void executeActiveManeuver()
 
       if (isYawAligning) {
         if (runYawAlignToOriginStep(maneuverOriginAltCm)) {
-          Serial.println("[SPIRAL] Yaw aligned -> Returning to Origin (0,0)...");
-          changeState(AutoState::MANEUVER_RETURN_ORIGIN, "MANEUVER_RETURN_ORIGIN");
+          Serial.println("[SPIRAL] Yaw aligned -> Holding in LOITER_HOVER (no auto return-to-home)");
+          uint16_t holdThr = computeThrottlePwmFromLidar(maneuverOriginAltCm, 0.0f);
+          sendRcChannelsOverride(0, 0, holdThr, 0);
+          changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
         }
         return;
       }
@@ -1159,7 +1113,7 @@ void executeActiveManeuver()
       // --- 3. 高度ランプ上昇 + チルトスラスト補正 (高度落ちゼロ) ---
       float progress = constrain(attCircleAccumYawDeg / 360.0f, 0.0f, 1.0f);
       float currentTargetAltCm = maneuverOriginAltCm + spiralClimbCm * progress;
-      float climbRateCmS = spiralClimbCm / (360.0f / fabsf(attCircleTargetYawRate)); // 約4.5cm/s
+      float climbRateCmS = spiralClimbCm / (360.0f / fabsf(attCircleTargetYawRate)); // 目標上昇速度 (デフォルト: 60cm/8s = 7.5cm/s)
       uint16_t rollCmd = 0; // Rollは非Override（プロポ介入即検知用）
       uint16_t thrCmd  = computeThrottlePwmFromLidar(currentTargetAltCm, climbRateCmS);
 
@@ -1170,7 +1124,7 @@ void executeActiveManeuver()
     case AutoState::MANEUVER_VERT_ELLIPSE: {
       const float periodSec = 10.0f;
       const float radiusYM  = 0.35f; // 左右振幅35cm (横幅70cm)
-      const float radiusZCm = 30.0f; // 上下振幅30cm (高さ60cm: 60cm -> 120cm)
+      const float radiusZCm = 30.0f; // 上下振幅30cm (基準80cm: 80cm -> 140cm)
       if (elapsedMs >= 11000) {
         Serial.println("[MANEUVER COMPLETE] VERT_ELLIPSE -> LOITER_HOVER");
         releaseRcOverride();
@@ -1226,9 +1180,9 @@ void executeActiveManeuver()
     case AutoState::MANEUVER_SEMICIRCLE: {
       // ==============================================================
       // ⑤ 姿勢制御半円往復 (SEMICIRCLE_RT)
-      //    ・Phase 0 (往路): 前傾2度 + ヨー36deg/s で 180度半円前進 (約5秒)
-      //    ・Phase 1 (頂点静止): スティック中立(1500)で 1.5秒間ピタッと空中で静止ホバリング
-      //    ・Phase 2 (復路): 前傾2度 + 逆向きヨー(-36deg/s) で 180度戻り、元の地点・元の向きへ復帰！
+      //    ・Phase 0 (往路): 前傾 attCircleTargetPitchDeg + ヨー +36deg/s で 180度半円前進 (約5秒)
+      //    ・Phase 1 (頂点静止): Roll/Pitch/Yaw非Override + LiDAR高度維持で 1.5秒間空中で静止ホバリング
+      //    ・Phase 2 (復路): 前傾 attCircleTargetPitchDeg + 逆向きヨー(-36deg/s) で 180度戻り、元の向きへ復帰！
       // ==============================================================
       float curYawRad = actualYawRad;
       float dYawStepRad = curYawRad - attCirclePrevYawRad;
@@ -1272,7 +1226,7 @@ void executeActiveManeuver()
         }
       }
 
-      // --- ピッチ姿勢制御 (前傾2.0度FF + 穏やかP補正, Iゲイン全廃) ---
+      // --- ピッチ姿勢制御 (attCircleTargetPitchDeg FF + 穏やかP補正, Iゲイン全廃) ---
       float curPitchDeg = pitchRad * 57.2957795f;
       float targetActualPitchDeg = -attCircleTargetPitchDeg;
       float pitchErrDeg = targetActualPitchDeg - curPitchDeg;
@@ -1309,16 +1263,17 @@ void executeActiveManeuver()
 
     case AutoState::MANEUVER_ATT_CIRCLE: {
       // ==============================================================
-      // 姿勢クローズドループ円旋回 (ATT_CIRCLE)
-      // 1. ピッチ角クローズドループPI制御:
-      //    目標前傾角 (attCircleTargetPitchDeg: 6〜10度) をIMU角度で常時維持
+      // 目標半径・速度制御円旋回 (ATT_CIRCLE)
+      // 1. 前進速度クローズドループ制御:
+      //    targetCircleRadiusM と targetCirclePeriodS から目標接線速度を算出し、
+      //    computePitchCmdFromTargetSpeed() (オプティカルフロー速度P+FF) で維持
       // 2. ヨー積算角クローズドループ制御:
-      //    各周期のdYawをアンラップ積算し、毎秒目標レート (attCircleTargetYawRate) を追従
+      //    各周期のdYawをアンラップ積算し、目標角速度 (attCircleTargetYawRate) を追従
       // 3. 1周達成自動終了:
-      //    積算角度が目標 (attCircleTargetAngleDeg = 360.0度) に達するか
-      //    安全タイムアウト (attCircleDurationMs) 到達で即時ブレーキ＆LOITER復帰
-      // 4. LiDAR対地高度ロック:
-      //    computeThrottlePwmFromLidar で対地60cmを常時キープ
+      //    予測ヨーブレーキ位置 (360度付近) または安全タイムアウト (attCircleDurationMs) 到達で
+      //    開始前Yawへ整定 (runYawAlignToOriginStep) 後、LOITER_HOVER へ復帰
+      // 4. LiDAR対地高度ロック (Rollは非Override):
+      //    computeThrottlePwmFromLidar で目標高度 (TARGET_HOVER_ALT_CM = 80cm) を常時キープ
       // ==============================================================
 
       // --- ヨー積算角度の更新 (アンラップ処理) ---
@@ -1338,9 +1293,11 @@ void executeActiveManeuver()
 
       if (isYawAligning) {
         if (runYawAlignToOriginStep((float)TARGET_HOVER_ALT_CM)) {
-          Serial.println("[ATT_CIRCLE] Yaw aligned -> Returning to Origin (0,0)...");
+          Serial.println("[ATT_CIRCLE] Yaw aligned -> Holding in LOITER_HOVER (no auto return-to-home)");
           maneuverOriginAltCm = (float)TARGET_HOVER_ALT_CM;
-          changeState(AutoState::MANEUVER_RETURN_ORIGIN, "MANEUVER_RETURN_ORIGIN");
+          uint16_t holdThr = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
+          sendRcChannelsOverride(0, 0, holdThr, 0);
+          changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
         }
         return;
       }
@@ -1406,7 +1363,7 @@ void executeActiveManeuver()
     case AutoState::MANEUVER_YAW_TEST: {
       // ==============================================================
       // ヨー精度検証実験 (YAW_TEST)
-      // その場でホバリング (Roll=1500, Pitch=1500, Thr=LiDAR 60cm維持)
+      // その場でホバリング (Roll/Pitch=0度姿勢指令, Thr=LiDAR 80cm維持)
       // Yawのみを制御し、目標角度への旋回精度・整定時間・水平ドリフトを測定
       // ==============================================================
       float dX = localX - yawTestStartX;
@@ -1490,7 +1447,7 @@ void executeActiveManeuver()
         return;
       }
 
-      // 出力送信: Roll=1500(水平), Pitch=1500(前後ゼロ), Thr=LiDAR高度, Yaw=1500+dYawCmd
+      // 出力送信: Roll=0(水平), Pitch=0(前後ゼロ), Thr=LiDAR高度, Yaw=1500+dYawCmd
       uint16_t thrCmd = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
       sendRcChannelsOverride(0, 0, thrCmd, (uint16_t)(1500 + dYawCmd));
       break;
@@ -1525,6 +1482,63 @@ void executeActiveManeuver()
       break;
     }
 
+    case AutoState::MANEUVER_FLIP: {
+      // ==============================================================
+      // ArduCopter 標準 FLIP (Mode 14) による自動宙返りシーケンス
+      //   Phase 0: LOITER -> ALT_HOLD へ切替 (ArduCopter仕様: LOITERから直接FLIP不可)
+      //   Phase 1: FLIP モード発動 (スロットル1500固定でドロップ防止、完了まで待機)
+      //   Phase 2: ALT_HOLD で 0.8秒 水平整定 -> FlowQual良好なら LOITER_HOVER へ復帰
+      // ==============================================================
+      uint32_t now = millis();
+      uint32_t phaseMs = now - flipPhaseStartMs;
+
+      if (flipPhase == 0) {
+        // ALT_HOLD 切替＆水平・中立スロットル保持
+        sendRcChannelsOverride(0, 0, 1500, 0);
+        if ((fcCustomMode == COPTER_MODE_ALT_HOLD && phaseMs >= 200) || phaseMs >= 500) {
+          Serial.println("[FLIP] ALT_HOLD ready -> Engaging COPTER_MODE_FLIP (Mode 14)!");
+          setFlightMode(COPTER_MODE_FLIP, "FLIP");
+          flipPhase = 1;
+          flipPhaseStartMs = now;
+          flipModeEntered = false;
+        }
+      } else if (flipPhase == 1) {
+        sendRcChannelsOverride(0, 0, 1500, 0);
+        if (fcCustomMode == COPTER_MODE_FLIP) {
+          flipModeEntered = true;
+        }
+        bool flipCompleted = (flipModeEntered && fcCustomMode != COPTER_MODE_FLIP && phaseMs >= 300);
+        bool flipTimeout   = (phaseMs >= 3000);
+        if (flipCompleted || flipTimeout) {
+          if (flipCompleted) {
+            Serial.println("[FLIP] Flip completed! Stabilizing in ALT_HOLD for 0.8s...");
+          } else {
+            Serial.println("[FLIP] Flip timeout/rejected -> Recovering in ALT_HOLD...");
+            setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+          }
+          flipPhase = 2;
+          flipPhaseStartMs = now;
+        }
+      } else {
+        // Phase 2: 水平整定 (LiDAR高度維持)
+        uint16_t holdThr = computeThrottlePwmFromLidar(flipReturnAltCm, 0.0f);
+        sendRcChannelsOverride(0, 0, holdThr, 0);
+        if (phaseMs >= 800) {
+          if (flowQuality >= 35) {
+            Serial.println("[FLIP] Recovery settled -> Returning to LOITER_HOVER.");
+            setFlightMode(COPTER_MODE_LOITER, "LOITER");
+            changeState(AutoState::LOITER_HOVER, "LOITER_HOVER");
+          } else {
+            Serial.println("[FLIP] Low FlowQual after flip -> Releasing to Pilot in ALT_HOLD.");
+            releaseRcOverride();
+            setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+            changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
+          }
+        }
+      }
+      break;
+    }
+
     case AutoState::SHOW_FULL_SEQUENCE: {
       executeFullShowSequence();
       break;
@@ -1536,10 +1550,10 @@ void executeActiveManeuver()
 }
 
 // ==============================================================================
-// ★ 本番フル自動ドローンショー シーケンス実行関数 (121秒 音楽・LED完全同期版)
+// ★ 本番フル自動ドローンショー シーケンス実行関数 (121.03秒 最終確定版)
 // ==============================================================================
 void runShowCircleStep(float startAltCm, float climbCm, float periodS, float radiusM,
-                       uint32_t phaseElapsedMs)
+                       uint32_t phaseElapsedMs, float dir = 1.0f, bool reversePitch = false)
 {
   float curYawRad = actualYawRad;
   float dYawStepRad = curYawRad - attCirclePrevYawRad;
@@ -1548,10 +1562,15 @@ void runShowCircleStep(float startAltCm, float climbCm, float periodS, float rad
   attCirclePrevYawRad = curYawRad;
   attCircleAccumYawDeg += dYawStepRad * 57.2957795f;
 
+  float absProgressDeg = attCircleAccumYawDeg * dir; // dir=+1: 時計回り, dir=-1: 反時計回り
+  if (absProgressDeg < 0.0f) absProgressDeg = 0.0f;
+
   float yawRateDegS = 360.0f / fmaxf(1.0f, periodS);
   float yawBrakeLeadDeg = yawRateDegS * 0.22f;
-  if (!isYawAligning && attCircleAccumYawDeg >= (360.0f - yawBrakeLeadDeg)) {
+  if (!isYawAligning && absProgressDeg >= (360.0f - yawBrakeLeadDeg)) {
     isYawAligning = true;
+    yawAlignStartMs = millis();
+    yawAlignSettledMs = 0;
   }
 
   if (isYawAligning) {
@@ -1560,17 +1579,17 @@ void runShowCircleStep(float startAltCm, float climbCm, float periodS, float rad
   }
 
   float targetSpeedMS = (2.0f * (float)M_PI * radiusM) / fmaxf(1.0f, periodS);
-  uint16_t pitchCmd = computePitchCmdFromTargetSpeed(targetSpeedMS);
+  uint16_t pitchCmd = computePitchCmdFromTargetSpeed(targetSpeedMS, reversePitch);
 
   float tSec = (float)phaseElapsedMs / 1000.0f;
   float idealProgressDeg = yawRateDegS * tSec;
-  float yawProgressErr = idealProgressDeg - attCircleAccumYawDeg;
+  float yawProgressErr = idealProgressDeg - absProgressDeg;
   float ffYawPwm = yawRateDegS * 2.3f;
   float pYawPwm  = 2.0f * yawProgressErr;
   float yawOffset = constrain(38.0f + ffYawPwm + pYawPwm, 25.0f, 180.0f);
-  uint16_t yawCmd = (uint16_t)(1500.0f + yawOffset);
+  uint16_t yawCmd = (dir >= 0.0f) ? (uint16_t)(1500.0f + yawOffset) : (uint16_t)(1500.0f - yawOffset);
 
-  float progress = constrain(attCircleAccumYawDeg / 360.0f, 0.0f, 1.0f);
+  float progress = constrain(absProgressDeg / 360.0f, 0.0f, 1.0f);
   float currentTargetAltCm = startAltCm + climbCm * progress;
   float ffVelUpCmS = (climbCm / fmaxf(1.0f, periodS)) * (climbCm >= 0.0f ? 1.5f : 1.0f);
   uint16_t thrCmd = computeThrottlePwmFromLidar(currentTargetAltCm, ffVelUpCmS);
@@ -1587,10 +1606,10 @@ void executeFullShowSequence()
 
   switch (showPhase) {
     case ShowPhase::SHOW_WAIT_GROUND: {
-      // 0〜8秒: 地上で待機 (消灯)
+      // 0〜8.52秒待機用フェーズ (通常SHOWコマンド時は8.518秒同期でSHOW_TAKEOFF/HOVER_1へ直接移行)
       releaseRcOverride();
-      if (showElapsedMs >= 8000) {
-        Serial.println("[SHOW 8s] Takeoff Climb to 80cm");
+      if (showElapsedMs >= 8520) {
+        Serial.println("[SHOW 8.52s] Takeoff Climb to 80cm");
         captureRcBaseline();
         flowTakeoffEngaged = false;
         setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
@@ -1601,11 +1620,13 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_TAKEOFF: {
-      // 8〜16秒前半: 離陸上昇 (目標高度80cm)
-      if (distanceCm < 35) {
-        sendRcThrottleOverride(TAKEOFF_THROTTLE_PWM);
+      // 8.52〜16.70秒前半: 離陸上昇 (目標高度80cm)
+      float curTrueAltCm = (float)distanceCm * cosf(rollRad) * cosf(pitchRad);
+      if (distanceCm < 25) {
+        sendRcThrottleOverride(takeoffThrottlePwm);
       } else {
-        uint16_t climbThrPwm = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
+        float ffTakeoffCmS = constrain(((float)TARGET_HOVER_ALT_CM - curTrueAltCm) * 0.45f, 0.0f, 18.0f);
+        uint16_t climbThrPwm = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, ffTakeoffCmS);
         sendRcThrottleOverride(climbThrPwm);
       }
 
@@ -1615,20 +1636,19 @@ void executeFullShowSequence()
         setFlightMode(COPTER_MODE_LOITER, "LOITER");
       }
 
-      float curTrueAltCm = (float)distanceCm * cosf(rollRad) * cosf(pitchRad);
-      if (showElapsedMs >= 16000) {
+      if (showElapsedMs >= 16700) {
         captureRcBaseline();
         setFlightMode(COPTER_MODE_LOITER, "LOITER");
         captureManeuverOrigin();
         targetCircleRadiusM = 1.0f;
-        targetCirclePeriodS = 16.0f;
+        targetCirclePeriodS = 16.36f;
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
-        Serial.println("[SHOW 16s] Starting Circle 1 (R=1.0m, 16s, 80cm)");
+        Serial.println("[SHOW 16.70s] Starting Circle (R=1.0m, 16.36s, 80cm)");
         showPhase = ShowPhase::SHOW_ATT_CIRCLE;
         showPhaseStartMs = now;
       } else if (curTrueAltCm >= (float)(TARGET_HOVER_ALT_CM - 6) && elapsedMs >= 1200) {
-        Serial.println("[SHOW] Reached 80cm -> Hover until 16s");
+        Serial.println("[SHOW] Reached 80cm -> Hover until 16.70s");
         captureRcBaseline();
         setFlightMode(COPTER_MODE_LOITER, "LOITER");
         showPhase = ShowPhase::SHOW_HOVER_1;
@@ -1643,15 +1663,15 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_HOVER_1: {
-      // 8〜16秒後半: 80cmホバリング
+      // 8.52〜16.70秒後半: 80cmホバリング
       uint16_t holdThr = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
       sendRcChannelsOverride(0, 0, holdThr, 0);
 
-      if (showElapsedMs >= 16000) {
-        Serial.println("[SHOW 16s] Starting Circle 1 (R=1.0m, 16s, 80cm)");
+      if (showElapsedMs >= 16700) {
+        Serial.println("[SHOW 16.70s] Starting Circle (R=1.0m, 16.36s, 80cm)");
         captureManeuverOrigin();
         targetCircleRadiusM = 1.0f;
-        targetCirclePeriodS = 16.0f;
+        targetCirclePeriodS = 16.36f;
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
         showPhase = ShowPhase::SHOW_ATT_CIRCLE;
@@ -1661,10 +1681,10 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_ATT_CIRCLE: {
-      // 16〜32秒: 円旋回 (R=1.0m, 16秒1周, 高度80cm)
-      runShowCircleStep(80.0f, 0.0f, 16.0f, 1.0f, elapsedMs);
-      if (showElapsedMs >= 32000) {
-        Serial.println("[SHOW 32s] Starting Ascending Spiral (80cm -> 140cm, 16s)");
+      // 16.70〜33.06秒: 円旋回 (R=1.0m, 16.36秒1周, 高度80cm)
+      runShowCircleStep(80.0f, 0.0f, 16.36f, 1.0f, elapsedMs, 1.0f);
+      if (showElapsedMs >= 33060) {
+        Serial.println("[SHOW 33.06s] Starting Ascending Spiral (80cm -> 140cm, 16.37s)");
         captureManeuverOrigin();
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
@@ -1675,10 +1695,10 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_SPIRAL: {
-      // 32〜48秒: らせん上昇 (80cm -> 140cm, R=1.0m, 16秒1周)
-      runShowCircleStep(80.0f, 60.0f, 16.0f, 1.0f, elapsedMs);
-      if (showElapsedMs >= 48000) {
-        Serial.println("[SHOW 48s] Glockenspiel Stationary Hover (140cm, 48-64s)");
+      // 33.06〜49.43秒: らせん上昇・前半/後半 (80cm -> 140cm, 目標R=1.25mで実測約1.0m, 16.37秒1周)
+      runShowCircleStep(80.0f, 60.0f, 16.37f, 1.25f, elapsedMs, 1.0f);
+      if (showElapsedMs >= 49430) {
+        Serial.println("[SHOW 49.43s] Stationary Hover for Glockenspiel & Blue Glow (49.43-65.79s)");
         maneuverOriginAltCm = 140.0f;
         isYawAligning = false;
         showPhase = ShowPhase::SHOW_HOVER_GLOCK;
@@ -1688,13 +1708,15 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_HOVER_GLOCK: {
-      // 48〜64秒: 鉄琴パート 静止ホバリング (140cm)
+      // 49.43〜65.79秒: ホバリングしてLEDで魅せる (49.43-61.70s) + ホバリング継続 (61.70-65.79s)
       uint16_t holdThr = computeThrottlePwmFromLidar(140.0f, 0.0f);
       sendRcChannelsOverride(0, 0, holdThr, 0);
 
-      if (showElapsedMs >= 64000) {
-        Serial.println("[SHOW 64s] Starting Additional Circle 1 (R=1.0m, 16s, 140cm)");
+      if (showElapsedMs >= 65790) {
+        Serial.print("[SHOW 65.79s] Starting Act (65.79-82.15s) Pattern ");
+        Serial.println(showPatternMode);
         captureManeuverOrigin();
+        maneuverOriginAltCm = 140.0f;
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
         showPhase = ShowPhase::SHOW_CIRCLE_2;
@@ -1704,43 +1726,80 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_CIRCLE_2: {
-      // 64〜80秒: 追加の円旋回① (R=1.0m, 16秒1周, 高度140cm)
-      runShowCircleStep(140.0f, 0.0f, 16.0f, 1.0f, elapsedMs);
-      if (showElapsedMs >= 80000) {
-        Serial.println("[SHOW 80s] Starting Additional Circle 2 (R=1.0m, 16s, 140cm)");
+      // 65.79〜82.15秒 (16.36秒): パターン1 / 2 / 3
+      const float durS = 16.36f;
+      const float halfS = 8.18f;
+      if (showPatternMode == 2) {
+        // パターン2: 垂直平面のsin波を2波長進む (65.79-73.97s) -> 折り返してsin波を2波長進む (73.97-82.15s)
+        const float spanRightM = 0.90f; // 横移動幅 0.9m
+        const float waveAmpCm  = 24.0f; // 上下振幅 +/-24cm (140cm基準)
+        float targetRight = 0.0f, ffRight = 0.0f;
+        float u = 0.0f;
+        if (tSec < halfS) {
+          u = constrain(tSec / halfS, 0.0f, 1.0f);
+          targetRight = spanRightM * 0.5f * (1.0f - cosf((float)M_PI * u));
+          ffRight     = spanRightM * 0.5f * ((float)M_PI / halfS) * sinf((float)M_PI * u);
+        } else {
+          u = constrain((tSec - halfS) / halfS, 0.0f, 1.0f);
+          targetRight = spanRightM * 0.5f * (1.0f + cosf((float)M_PI * u));
+          ffRight     = -spanRightM * 0.5f * ((float)M_PI / halfS) * sinf((float)M_PI * u);
+        }
+        // 半区間ごとに2波長 (4*pi*u)
+        float omegaZ = 4.0f * (float)M_PI / halfS;
+        float phaseZ = 4.0f * (float)M_PI * u;
+        float targetAlt = 140.0f + waveAmpCm * sinf(phaseZ);
+        float ffUpCmS   = waveAmpCm * omegaZ * cosf(phaseZ);
+        trackPosition3D(0.0f, targetRight, targetAlt, 0.0f, ffRight, ffUpCmS);
+      } else if (showPatternMode == 3) {
+        // パターン3: 垂直平面の8の字・前半 (65.79-73.97s) / 後半 (73.97-82.15s)
+        const float radiusYM  = 0.65f; // 左右振幅 65cm (横幅 1.3m)
+        const float radiusZCm = 26.0f; // 上下振幅 26cm (高さ 52cm)
+        float omega = 2.0f * (float)M_PI / durS;
+        float theta = omega * constrain(tSec, 0.0f, durS);
+        float targetRight = radiusYM * sinf(theta);
+        float targetAlt   = 140.0f + radiusZCm * sinf(2.0f * theta);
+        float ffRight     = radiusYM * omega * cosf(theta);
+        float ffUpCmS     = radiusZCm * (2.0f * omega) * cosf(2.0f * theta);
+        trackPosition3D(0.0f, targetRight, targetAlt, 0.0f, ffRight, ffUpCmS);
+      } else {
+        // パターン1 (デフォルト): 16秒円旋回の前半・後半 (R=1.0m, 16.36秒1周, 高度140cm)
+        runShowCircleStep(140.0f, 0.0f, durS, 1.0f, elapsedMs, 1.0f);
+      }
+
+      if (showElapsedMs >= 82150) {
+        Serial.println("[SHOW 82.15s] Starting 8s Circle CW (82.15-90.335s)");
         captureManeuverOrigin();
+        maneuverOriginAltCm = 140.0f;
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
-        showPhase = ShowPhase::SHOW_CIRCLE_3;
+        showPhase = ShowPhase::SHOW_CIRCLE_3_CW;
         showPhaseStartMs = now;
       }
       break;
     }
 
-    case ShowPhase::SHOW_CIRCLE_3: {
-      // 80〜96秒: 追加の円旋回② (R=1.0m, 16秒1周, 高度140cm)
-      runShowCircleStep(140.0f, 0.0f, 16.0f, 1.0f, elapsedMs);
-      if (showElapsedMs >= 96000) {
-        Serial.println("[SHOW 96s] Starting Left-Right Sway (8s, 140cm)");
+    case ShowPhase::SHOW_CIRCLE_3_CW: {
+      // 82.15〜90.335秒 (8.185秒): 8秒円旋回・時計回りに1周 (R=1.0m, 高度140cm)
+      runShowCircleStep(140.0f, 0.0f, 8.185f, 1.0f, elapsedMs, 1.0f);
+      if (showElapsedMs >= 90335) {
+        Serial.println("[SHOW 90.335s] Starting 8s Circle CCW (90.335-98.52s)");
         captureManeuverOrigin();
-        showPhase = ShowPhase::SHOW_LEFT_RIGHT;
+        maneuverOriginAltCm = 140.0f;
+        attCirclePitchIntegral = 0.0f;
+        isYawAligning = false;
+        showPhase = ShowPhase::SHOW_CIRCLE_3_CCW;
         showPhaseStartMs = now;
       }
       break;
     }
 
-    case ShowPhase::SHOW_LEFT_RIGHT: {
-      // 96〜104秒: 左右に揺れる (8秒, +/-0.8m, 高度140cm)
-      const float periodSec = 8.0f;
-      const float ampM = 0.80f;
-      float theta = 2.0f * (float)M_PI * (tSec / periodSec);
-      float targetRight = ampM * sinf(theta);
-      float ffRight     = ampM * (2.0f * (float)M_PI / periodSec) * cosf(theta);
-      trackPosition3D(0.0f, targetRight, 140.0f, 0.0f, ffRight, 0.0f);
-
-      if (showElapsedMs >= 104000) {
-        Serial.println("[SHOW 104s] Starting Descending Spiral (140cm -> 55cm, 12s)");
+    case ShowPhase::SHOW_CIRCLE_3_CCW: {
+      // 90.335〜98.52秒 (8.185秒): 後退(バック)+左ヨーによる同一円上の反時計回り1周 (R=1.0m, 高度140cm)
+      runShowCircleStep(140.0f, 0.0f, 8.185f, 1.0f, elapsedMs, -1.0f, true);
+      if (showElapsedMs >= 98520) {
+        Serial.println("[SHOW 98.52s] Starting Descending Spiral (140cm -> 55cm, 16.36s)");
         captureManeuverOrigin();
+        maneuverOriginAltCm = 140.0f;
         attCirclePitchIntegral = 0.0f;
         isYawAligning = false;
         showPhase = ShowPhase::SHOW_SPIRAL_DOWN;
@@ -1750,10 +1809,10 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_SPIRAL_DOWN: {
-      // 104〜116秒: らせん降下 (140cm -> 55cm, R=1.0m, 12秒1周)
-      runShowCircleStep(140.0f, -85.0f, 12.0f, 1.0f, elapsedMs);
-      if (showElapsedMs >= 116000) {
-        Serial.println("[SHOW 116s] Controlled Landing (4s)");
+      // 98.52〜114.88秒 (16.36秒): らせん降下 (140cm -> 55cm, 目標R=1.25mで実測約1.0m, 16.36秒1周)
+      runShowCircleStep(140.0f, -85.0f, 16.36f, 1.25f, elapsedMs, 1.0f);
+      if (showElapsedMs >= 114880) {
+        Serial.println("[SHOW 114.88s] Controlled Landing to Touchdown");
         setFlightMode(COPTER_MODE_LAND, "LAND");
         releaseRcOverride();
         showPhase = ShowPhase::SHOW_LANDING;
@@ -1763,12 +1822,12 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_LANDING: {
-      // 116〜120秒: 着陸降下・接地検知
+      // 114.88〜120.03秒: 着陸降下・接地検知
       setFlightMode(COPTER_MODE_LAND, "LAND");
       releaseRcOverride();
 
-      if ((distanceCm > 0 && distanceCm <= TOUCHDOWN_ALT_CM) || showElapsedMs >= 120000) {
-        Serial.println("[SHOW 120s] Touchdown / Disarm -> Ground Finale Fadeout");
+      if ((distanceCm > 0 && distanceCm <= TOUCHDOWN_ALT_CM) || showElapsedMs >= 120030) {
+        Serial.println("[SHOW 120.03s] Touchdown / Disarm -> Ground Stationary & LED Off");
         sendDisarm();
         showPhase = ShowPhase::SHOW_COMPLETE;
         showPhaseStartMs = now;
@@ -1777,10 +1836,10 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_COMPLETE: {
-      // 120〜121秒+: 地上静止・DISARM・LEDフェードアウト後終了
+      // 120.03〜121.03秒+: 地上で静止・DISARM・約120.03秒から消灯
       releaseRcOverride();
       sendDisarm();
-      if (showElapsedMs >= 121500) {
+      if (showElapsedMs >= 121200) {
         changeState(AutoState::TOUCHDOWN_DISARM, "TOUCHDOWN_DISARM");
       }
       break;
@@ -1814,7 +1873,13 @@ void processMissionStateMachine()
        currentState == AutoState::CONTROLLED_DESCENT) &&
       (millis() - stateStartedMs >= 100)) {
     // 1. スティック介入判定
-    if (checkStickIntervention()) {
+    // ※ 本番SHOWのホバリング中 (SHOW_HOVER_1 / SHOW_HOVER_GLOCK) は位置ズレ修正のスティック操作を許可し、
+    //    赤点滅(ABORT)にせずショー＆LEDを継続する (緊急停止はCH6 OFFで即発動)
+    bool isShowHover = (currentState == AutoState::SHOW_FULL_SEQUENCE) &&
+                       (showPhase == ShowPhase::SHOW_HOVER_1 || showPhase == ShowPhase::SHOW_HOVER_GLOCK);
+    if (isShowHover) {
+      stickInterventionCount = 0;
+    } else if (checkStickIntervention()) {
       Serial.println("[SAFETY OVERRIDE] Pilot moved stick! Aborting auto flight -> Releasing control to Pilot in LOITER.");
       releaseRcOverride();
       setFlightMode(COPTER_MODE_LOITER, "LOITER");
@@ -1822,9 +1887,10 @@ void processMissionStateMachine()
       return;
     }
     // 2. 姿勢異常ガード（RollまたはPitchが25度超の過大傾斜を検知した場合、ESC脱調・接触と判断して即座にOverride解除）
+    //    ※ 宙返り(MANEUVER_FLIP)実行中のみ除外
     float rollDegAbs = fabsf(rollRad) * 57.2957795f;
     float pitchDegAbs = fabsf(pitchRad) * 57.2957795f;
-    if (rollDegAbs > 25.0f || pitchDegAbs > 25.0f) {
+    if (currentState != AutoState::MANEUVER_FLIP && (rollDegAbs > 25.0f || pitchDegAbs > 25.0f)) {
       Serial.print("[CRITICAL SAFETY] Extreme tilt angle detected! Roll=");
       Serial.print(rollDegAbs, 1); Serial.print(" deg, Pitch="); Serial.print(pitchDegAbs, 1);
       Serial.println(" deg -> Emergency release of RC override to LOITER!");
@@ -1833,11 +1899,52 @@ void processMissionStateMachine()
       changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
       return;
     }
+
+    // 3. 低FlowQualityフェイルセーフ: FlowQual < 25 が1.0秒継続したら ALT_HOLD で2秒水平静止 -> LAND 自動着陸
+    bool canFlowFs = (distanceCm >= 25) &&
+                     (currentState != AutoState::MANEUVER_FLIP) &&
+                     (currentState == AutoState::LOITER_HOVER || isManeuverState(currentState)) &&
+                     !(currentState == AutoState::SHOW_FULL_SEQUENCE &&
+                       (showPhase == ShowPhase::SHOW_WAIT_GROUND ||
+                        showPhase == ShowPhase::SHOW_LANDING ||
+                        showPhase == ShowPhase::SHOW_COMPLETE));
+    if (canFlowFs && lastFlowMs > 0 && flowQuality < 25) {
+      if (lowFlowStartMs == 0) {
+        lowFlowStartMs = millis();
+      } else if (!flowFailsafeHoverActive && (millis() - lowFlowStartMs >= 1000)) {
+        flowFailsafeHoverActive = true;
+        flowFailsafeStartMs = millis();
+        flowFailsafeAltCm = constrain((float)distanceCm * cosf(rollRad) * cosf(pitchRad), 40.0f, (float)MAX_SAFE_ALT_CM);
+        Serial.println("[SAFETY FLOW_FS] FlowQual < 25 for 1.0s! Switching to ALT_HOLD hover (2.0s) -> LAND.");
+        setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD_FLOW_FS");
+        sendRcChannelsOverride(0, 0, computeThrottlePwmFromLidar(flowFailsafeAltCm, 0.0f), 0);
+      }
+    } else if (!flowFailsafeHoverActive) {
+      lowFlowStartMs = 0;
+    }
+  }
+
+  if (flowFailsafeHoverActive) {
+    if (millis() - lastThrottleSendMs >= 100) {
+      lastThrottleSendMs = millis();
+      uint16_t holdThr = computeThrottlePwmFromLidar(flowFailsafeAltCm, 0.0f);
+      sendRcChannelsOverride(0, 0, holdThr, 0);
+    }
+    if (millis() - flowFailsafeStartMs >= 2000) {
+      Serial.println("[SAFETY FLOW_FS] 2.0s ALT_HOLD complete -> Auto LAND.");
+      flowFailsafeHoverActive = false;
+      lowFlowStartMs = 0;
+      pendingManeuver = AutoState::STANDBY_GROUND;
+      releaseRcOverride();
+      setFlightMode(COPTER_MODE_LAND, "LAND");
+      changeState(AutoState::CONTROLLED_DESCENT, "CONTROLLED_DESCENT");
+    }
+    return;
   }
 
   switch (currentState) {
     case AutoState::STANDBY_GROUND:
-      // ※ 本番SHOWの「0〜8秒地上待機」を確実に行うため、CH6 ONのみでの自動離陸は行わず
+      // ※ 本番SHOWの「0〜8.518秒地上待機」を確実に行うため、CH6 ONのみでの自動離陸は行わず
       //    GCSからの TAKEOFF または SHOW コマンドを待機する (飛行中のCH6 OFF緊急介入は有効)
       break;
 
@@ -1845,12 +1952,14 @@ void processMissionStateMachine()
       // LiDAR対地高度に基づく閉ループ連続上昇制御
       if (millis() - lastThrottleSendMs >= 100) {
         lastThrottleSendMs = millis();
-        if (distanceCm < 35) {
-          // 地上付近 (0〜35cm): 確実に浮上させるため TAKEOFF_THROTTLE_PWM
-          sendRcThrottleOverride(TAKEOFF_THROTTLE_PWM);
+        if (distanceCm < 25) {
+          // 地上付近 (0〜25cm): 確実に浮上させるため takeoffThrottlePwm
+          sendRcThrottleOverride(takeoffThrottlePwm);
         } else {
-          // 35cm以上: 目標60cmに向けてLiDAR閉ループ制御で減速収束！
-          uint16_t climbThrPwm = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
+          // 25cm以上: 目標高度(TARGET_HOVER_ALT_CM=80cm)に向けてLiDAR閉ループ制御で減速収束！
+          float curAltCm = (float)distanceCm * cosf(rollRad) * cosf(pitchRad);
+          float ffTakeoffCmS = constrain(((float)TARGET_HOVER_ALT_CM - curAltCm) * 0.45f, 0.0f, 18.0f);
+          uint16_t climbThrPwm = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, ffTakeoffCmS);
           sendRcThrottleOverride(climbThrPwm);
         }
       }
@@ -1880,8 +1989,8 @@ void processMissionStateMachine()
 
     case AutoState::LOITER_HOVER: {
       // LOITER_HOVER待機中:
-      // 水平・ヨー(Roll=1500, Pitch=1500, Yaw=1500)でArduCopterのオプティカルフローLOITERに位置をがっちり保持させつつ、
-      // 高度はXIAOがLiDAR PI閉ループ制御で目標60cmにピタリと収束・固定し続ける！
+      // 水平・ヨー中立でArduCopterのオプティカルフローLOITERに位置を保持させつつ、
+      // 高度はXIAOがLiDAR PI閉ループ制御で目標高度(80cm)に収束・固定し続ける！
       if (millis() - lastThrottleSendMs >= 100) {
         lastThrottleSendMs = millis();
         uint16_t hoverThr = computeThrottlePwmFromLidar((float)TARGET_HOVER_ALT_CM, 0.0f);
@@ -1905,6 +2014,7 @@ void processMissionStateMachine()
     case AutoState::MANEUVER_ATT_CIRCLE:
     case AutoState::MANEUVER_YAW_TEST:
     case AutoState::MANEUVER_RETURN_ORIGIN:
+    case AutoState::MANEUVER_FLIP:
     case AutoState::SHOW_FULL_SEQUENCE:
       executeActiveManeuver();
       break;
@@ -1959,11 +2069,12 @@ void handleMavlink(const mavlink_message_t &msg)
     case MAVLINK_MSG_ID_DISTANCE_SENSOR: {
       mavlink_distance_sensor_t dist;
       mavlink_msg_distance_sensor_decode(&msg, &dist);
-      // 高度1m付近での単発0cmドロップアウト(約12%)を500msゼロ次ホールドで除去
+      // 高度1m付近での瞬間0cmドロップアウトをゼロ次ホールドで除去 (飛行中は1200msまで維持)
+      uint32_t rangeHoldMs = (distanceCm > 30) ? 1200 : 500;
       if (dist.current_distance > 0) {
         distanceCm = dist.current_distance;
         lastRangeMs = millis();
-      } else if (millis() - lastRangeMs >= 500 || distanceCm <= 15) {
+      } else if (millis() - lastRangeMs >= rangeHoldMs || distanceCm <= 15) {
         distanceCm = 0;
         lastRangeMs = millis();
       }
@@ -2015,7 +2126,7 @@ void setup()
   init_esb_radio();
   Serial.println("=== 2.4GHz ESB Radio Ready (2477MHz, +8dBm, 1Mbps) ===");
 
-  Serial.println("=== XIAO 8-Waypoint Circular Controller Ready ===");
+  Serial.println("=== XIAO DroneShow ESB Controller Ready ===");
 }
 
 String lastRxCmd = "";
@@ -2073,7 +2184,7 @@ void loop()
       changeState(AutoState::ABORT_MANUAL_OVERRIDE, "ABORT_MANUAL_OVERRIDE");
     } else if (cmd == "START" || cmd == "TAKEOFF") {
       if (!fcArmed()) {
-        Serial.println("[BLE CMD REJECT] Please ARM drone first before TAKEOFF!");
+        Serial.println("[ESB CMD REJECT] Please ARM drone first before TAKEOFF!");
       } else if (!isSwitchTriggerOn()) {
         // 安全インターロック：プロポのCH6がONになっていない場合、PCからのTAKEOFFを安全のため拒絶
         Serial.println("[SAFETY INTERLOCK] RC CH6 Switch must be ON (Auto Flight Mode) to allow TAKEOFF!");
@@ -2083,31 +2194,61 @@ void loop()
         setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
         changeState(AutoState::TAKEOFF_CLIMB, "TAKEOFF_CLIMB");
       }
+    } else if (cmd == "FLIP" || cmd == "CMD:FLIP") {
+      if (!fcArmed()) {
+        Serial.println("[FLIP REJECT] Please ARM drone first!");
+      } else if (!isSwitchTriggerOn()) {
+        Serial.println("[SAFETY INTERLOCK] RC CH6 Switch must be ON to allow FLIP!");
+      } else if (distanceCm < 120) {
+        Serial.print("[FLIP REJECT] Altitude too low ("); Serial.print(distanceCm);
+        Serial.println(" cm). Climb to >= 120 cm before FLIP!");
+      } else {
+        pendingManeuver = AutoState::STANDBY_GROUND;
+        flipPhase = 0;
+        flipPhaseStartMs = millis();
+        flipModeEntered = false;
+        flipReturnAltCm = constrain((float)distanceCm * cosf(rollRad) * cosf(pitchRad), 100.0f, (float)MAX_SAFE_ALT_CM);
+        Serial.print("[CMD] FLIP accepted at alt="); Serial.print(distanceCm); Serial.println(" cm -> Switching to ALT_HOLD...");
+        setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+        sendRcChannelsOverride(0, 0, 1500, 0);
+        changeState(AutoState::MANEUVER_FLIP, "MANEUVER_FLIP");
+      }
     } else if (cmd == "DISARM" || cmd == "EMERGENCY_DISARM" || cmd == "EMERGENCY") {
       pendingManeuver = AutoState::STANDBY_GROUND;
       releaseRcOverride();
       sendDisarm();
       changeState(AutoState::TOUCHDOWN_DISARM, "TOUCHDOWN_DISARM");
     }
-    else if (cmd == "SHOW" || cmd == "CMD:SHOW" || cmd == "START_SHOW" || cmd == "FULL_SHOW") {
-      // ★ 本番フル自動ドローンショー 開始コマンド (121秒タイムライン)
+    else if (cmd == "SHOW" || cmd == "SHOW1" || cmd == "SHOW2" || cmd == "SHOW3" ||
+             cmd == "CMD:SHOW" || cmd == "CMD:SHOW1" || cmd == "CMD:SHOW2" || cmd == "CMD:SHOW3" ||
+             cmd == "START_SHOW" || cmd == "FULL_SHOW") {
+      // ★ 本番フル自動ドローンショー 開始コマンド (曲開始8.52秒後の離陸ボタン押下で即離陸し、121.03秒タイムラインへ完全同期)
       if (!fcArmed()) {
         Serial.println("[SHOW REJECT] Please ARM drone first before starting show!");
       } else if (!isSwitchTriggerOn()) {
         Serial.println("[SAFETY INTERLOCK] RC CH6 Switch must be ON (Auto Flight Mode) to allow SHOW!");
       } else {
+        if (cmd.endsWith("2")) showPatternMode = 2;
+        else if (cmd.endsWith("3")) showPatternMode = 3;
+        else showPatternMode = 1;
+
         switchWasOn = true;
         captureRcBaseline();
-        showStartMs = millis();
-        showPhaseStartMs = showStartMs;
+        uint32_t now = millis();
+        showStartMs = now - (uint32_t)(LedShow::kLedStart * 1000.0 + 0.5); // 曲開始8.518秒(8カウント明け)を起点に同期
+        showPhaseStartMs = now;
         if (currentState == AutoState::STANDBY_GROUND || distanceCm < 30) {
-          showPhase = ShowPhase::SHOW_WAIT_GROUND;
+          flowTakeoffEngaged = false;
+          setFlightMode(COPTER_MODE_ALT_HOLD, "ALT_HOLD");
+          showPhase = ShowPhase::SHOW_TAKEOFF;
         } else {
           setFlightMode(COPTER_MODE_LOITER, "LOITER");
           showPhase = ShowPhase::SHOW_HOVER_1;
         }
         changeState(AutoState::SHOW_FULL_SEQUENCE, "SHOW_FULL_SEQUENCE");
-        Serial.println("[SHOW] ★★★ Full Autonomous Drone Show (121s Sync) STARTED! ★★★");
+        Serial.print("[SHOW] ★★★ Show Takeoff STARTED at 8.52s sync (121.03s Final, Pattern ");
+        Serial.print(showPatternMode);
+        Serial.println(") ★★★");
       }
     }
     else if (cmd == "CIRCLE" || cmd == "CMD:HCIRCLE") {
@@ -2172,7 +2313,7 @@ void loop()
     } else if (cmd == "LEFT_RIGHT_1M" || cmd == "LEFTRIGHT" || cmd == "LR1M") {
       startOrQueueManeuver(AutoState::MANEUVER_LEFT_RIGHT, "MANEUVER_LEFT_RIGHT");
     } else if (cmd.startsWith("SEMICIRCLE") || cmd.startsWith("SEMICIRCLE_RT")) {
-      // 姿勢制御半円往復 (SEMICIRCLE_RT): デフォルト 前傾3.0度, ヨー28deg/s (R=1.0m)
+      // 姿勢制御半円往復 (SEMICIRCLE_RT): デフォルト 前傾3.0度 (※ヨーは±36deg/s固定)
       attCircleTargetPitchDeg = 3.0f;
       attCircleTargetYawRate  = 28.0f;
       attCircleTargetAngleDeg = 180.0f;
@@ -2306,6 +2447,57 @@ void loop()
       Serial.print("[CMD] YAW_RATE configured: RatePWM="); Serial.print(yawTestRatePwm);
       Serial.print(", Duration="); Serial.print(yawTestDurationMs); Serial.println(" ms");
       startOrQueueManeuver(AutoState::MANEUVER_YAW_TEST, "MANEUVER_YAW_TEST");
+    } else if (cmd.startsWith("Z_PID")) {
+      // 高度PIDリアルタイム変更: "Z_PID <Kp> <Ki> <Kd>" (例: "Z_PID 2.6 0.9 0.4")
+      int s1 = cmd.indexOf(' ');
+      if (s1 > 0) {
+        int s2 = cmd.indexOf(' ', s1 + 1);
+        int s3 = (s2 > 0) ? cmd.indexOf(' ', s2 + 1) : -1;
+        if (s2 > 0 && s3 > 0) {
+          posKpZ = constrain(cmd.substring(s1 + 1, s2).toFloat(), 0.5f, 5.0f);
+          posKiZ = constrain(cmd.substring(s2 + 1, s3).toFloat(), 0.0f, 2.0f);
+          posKdZ = constrain(cmd.substring(s3 + 1).toFloat(), 0.0f, 1.5f);
+        } else if (s2 > 0) {
+          posKpZ = constrain(cmd.substring(s1 + 1, s2).toFloat(), 0.5f, 5.0f);
+          posKiZ = constrain(cmd.substring(s2 + 1).toFloat(), 0.0f, 2.0f);
+        } else {
+          posKpZ = constrain(cmd.substring(s1 + 1).toFloat(), 0.5f, 5.0f);
+        }
+      }
+      Serial.print("[ESB TUNING] Z_PID Kp="); Serial.print(posKpZ, 2);
+      Serial.print(" Ki="); Serial.print(posKiZ, 2);
+      Serial.print(" Kd="); Serial.println(posKdZ, 2);
+    } else if (cmd.startsWith("TK_PWM")) {
+      // 離陸初期固定PWMリアルタイム変更: "TK_PWM <pwm>" (例: "TK_PWM 1670")
+      int s1 = cmd.indexOf(' ');
+      if (s1 > 0) {
+        takeoffThrottlePwm = (uint16_t)constrain(cmd.substring(s1 + 1).toInt(), 1550, 1750);
+      }
+      Serial.print("[ESB TUNING] takeoffThrottlePwm="); Serial.println(takeoffThrottlePwm);
+    } else if (cmd.startsWith("Z_MAX")) {
+      // 垂直最大PWMオフセット変更: "Z_MAX <offset>" (例: "Z_MAX 250" -> 上限1750)
+      int s1 = cmd.indexOf(' ');
+      if (s1 > 0) {
+        maxManeuverVertPwm = (int16_t)constrain(cmd.substring(s1 + 1).toInt(), 120, 320);
+      }
+      Serial.print("[ESB TUNING] maxManeuverVertPwm="); Serial.println(maxManeuverVertPwm);
+    } else if (cmd.startsWith("LED_TEST")) {
+      // 地上LED単体テスト: プロペラを回さずにShowEffects.hを50fps再生 (トグル / ON / OFF)
+      if (cmd == "LED_TEST OFF" || cmd == "LED_TEST 0") {
+        ledTestActive = false;
+        Serial.println("[CMD] LED_TEST OFF");
+      } else if (currentState == AutoState::STANDBY_GROUND && !fcArmed()) {
+        ledTestActive = (cmd == "LED_TEST ON" || cmd == "LED_TEST 1") ? true : !ledTestActive;
+        if (ledTestActive) {
+          ledTestStartMs = millis();
+          Serial.println("[CMD] LED_TEST ON (50fps ShowEffects playback from kLedStart)");
+        } else {
+          Serial.println("[CMD] LED_TEST OFF");
+        }
+      } else {
+        ledTestActive = false;
+        Serial.println("[CMD] LED_TEST ignored (not in STANDBY_GROUND / disarmed)");
+      }
     }
     }
     }
@@ -2335,6 +2527,7 @@ void loop()
       else if (fcCustomMode == COPTER_MODE_LOITER) modeStr = "LOI";
       else if (fcCustomMode == COPTER_MODE_LAND) modeStr = "LND";
       else if (fcCustomMode == COPTER_MODE_GUIDED) modeStr = "GUI";
+      else if (fcCustomMode == COPTER_MODE_FLIP) modeStr = "FLP";
 
       String stateTag = "NONE";
       if (currentState == AutoState::ABORT_MANUAL_OVERRIDE) stateTag = "OVERRIDE";
@@ -2346,6 +2539,7 @@ void loop()
       else if (currentState == AutoState::MANEUVER_ATT_CIRCLE) stateTag = "ATT_CIRCLE";
       else if (currentState == AutoState::MANEUVER_YAW_TEST) stateTag = "YAW_TEST";
       else if (currentState == AutoState::MANEUVER_RETURN_ORIGIN) stateTag = "RETURN";
+      else if (currentState == AutoState::MANEUVER_FLIP) stateTag = "FLIP";
       else if (currentState == AutoState::SHOW_FULL_SEQUENCE) {
         if (showPhase == ShowPhase::SHOW_WAIT_GROUND) stateTag = "SHOW_WAIT";
         else if (showPhase == ShowPhase::SHOW_TAKEOFF) stateTag = "SHOW_TAKEOFF";
@@ -2354,8 +2548,8 @@ void loop()
         else if (showPhase == ShowPhase::SHOW_SPIRAL) stateTag = "SHOW_SPIRAL_UP";
         else if (showPhase == ShowPhase::SHOW_HOVER_GLOCK) stateTag = "SHOW_GLOCK";
         else if (showPhase == ShowPhase::SHOW_CIRCLE_2) stateTag = "SHOW_CIRCLE_2";
-        else if (showPhase == ShowPhase::SHOW_CIRCLE_3) stateTag = "SHOW_CIRCLE_3";
-        else if (showPhase == ShowPhase::SHOW_LEFT_RIGHT) stateTag = "SHOW_LEFT_RIGHT";
+        else if (showPhase == ShowPhase::SHOW_CIRCLE_3_CW) stateTag = "SHOW_CW_8S";
+        else if (showPhase == ShowPhase::SHOW_CIRCLE_3_CCW) stateTag = "SHOW_CCW_8S";
         else if (showPhase == ShowPhase::SHOW_SPIRAL_DOWN) stateTag = "SHOW_SPIRAL_DN";
         else if (showPhase == ShowPhase::SHOW_LANDING) stateTag = "SHOW_LANDING";
         else if (showPhase == ShowPhase::SHOW_COMPLETE) stateTag = "SHOW_COMPLETE";

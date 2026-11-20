@@ -351,8 +351,8 @@
 
   .flight-btn-grid {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 4px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
   }
 
   .btn-flight {
@@ -491,15 +491,23 @@
     background: #101217;
     border: 1px solid var(--border);
     border-radius: 2px;
-    height: 24px;
-    padding: 0 4px;
+    min-height: 34px;
+    padding: 3px 4px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
+    line-height: 1.22;
     color: var(--text-sub);
     white-space: nowrap;
+  }
+  .step-pill small {
+    font-size: 9px;
+    font-weight: 400;
+    opacity: 0.85;
+    font-family: Consolas, monospace;
   }
   .step-pill.active {
     background: var(--btn-blue);
@@ -536,6 +544,12 @@
     align-items: flex-start;
     min-width: 0;
     overflow: hidden;
+  }
+
+  .stat-box.flow-alert {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: #ef4444;
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.75), inset 0 0 8px rgba(239, 68, 68, 0.35);
   }
 
   .stat-label {
@@ -706,19 +720,9 @@
       overflow: hidden;
     }
 
-    /* スマホ専用ポジションバー (画面最下部にピタッと収まり見切れゼロ) */
+    /* スマホ専用ポジションバーは非表示 (軌跡・開演待機・宇宙クラブのみ残す) */
     .mobile-pos-bar {
-      display: grid !important;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 2px;
-      background: #0d1016;
-      border: 1px solid var(--border);
-      border-radius: 2px;
-      padding: 4px 2px;
-      flex-shrink: 0;
-      margin-top: 2px;
-      text-align: center;
-      font-family: Consolas, monospace;
+      display: none !important;
     }
 
     .mobile-val-box {
@@ -867,33 +871,7 @@
 </head>
 <body>
 
-  <!-- ================= SPACE CLUB PROMO MODAL ================= -->
-  <div class="modal-overlay" id="promoModal">
-    <div class="promo-card">
-      <div class="promo-tag">SPACE CLUB // FLIGHT COMPLETE</div>
-      <div class="promo-title">ドローンショー終了<br>ご観覧ありがとうございました！</div>
-      <div class="promo-sub">
-        本日ご覧いただいた飛行は、オプティカルフローとLiDARセンサを統合した自律姿勢制御プログラムによって自動飛行しています。
-      </div>
-
-      <div class="promo-body">
-        <strong>宇宙クラブの活動について</strong>
-        <ul>
-          <li>自律ドローン・プログラミング・制御工学の実装</li>
-          <li>宇宙・ロケット工学の基礎と科学実験</li>
-          <li>小中学生から大人まで参加できるワークショップ</li>
-        </ul>
-        <div style="margin-top: 8px; color: var(--text-sub); font-size: 11.5px;">
-          体験会や今後のプロジェクト情報は公式ページで公開しています。
-        </div>
-      </div>
-
-      <div class="promo-actions">
-        <a href="https://spaceclub.jp" target="_blank" class="btn-promo-main">宇宙クラブ 公式サイトを見る</a>
-        <button class="btn-promo-sub" onclick="closePromoModal()">3D飛行軌跡をもう一度見る (閉じる)</button>
-      </div>
-    </div>
-  </div>
+  <!-- (旧 promoModal は showEndModal に統一済み) -->
 </style>
 </head>
 <body>
@@ -953,26 +931,6 @@
           <div class="canvas-wrap" id="arenaWrap">
             <canvas id="arenaCanvas"></canvas>
           </div>
-
-          <!-- Smartphone Dedicated Big Position Readout Bar (Displayed only on <=768px screens) -->
-          <div class="mobile-pos-bar">
-            <div class="mobile-val-box">
-              <span class="mobile-lbl">対地高度 (Z)</span>
-              <span class="mobile-num" id="mblAltitude" style="color:#60a5fa;">0.00 m</span>
-            </div>
-            <div class="mobile-val-box">
-              <span class="mobile-lbl">前方 (X)</span>
-              <span class="mobile-num" id="mblPosX">+0.00 m</span>
-            </div>
-            <div class="mobile-val-box">
-              <span class="mobile-lbl">左右 (Y)</span>
-              <span class="mobile-num" id="mblPosY">+0.00 m</span>
-            </div>
-            <div class="mobile-val-box">
-              <span class="mobile-lbl">方位 (Yaw)</span>
-              <span class="mobile-num" id="mblYaw">+0°</span>
-            </div>
-          </div>
         </div>
 
         <!-- 2. HUD & Vertical Plane (Y x Z) (Hidden on smartphone) -->
@@ -994,16 +952,14 @@
         </div>
 
         <div class="flight-btn-grid">
-          <button class="btn btn-flight btn-blue" onclick="sendCmd('TAKEOFF')">TAKEOFF (60cm)</button>
+          <button class="btn btn-flight btn-blue" onclick="sendCmd('TAKEOFF')">TAKEOFF (80cm)</button>
           <button class="btn btn-flight btn-blue" onclick="executeManeuver('NONE','LOITER')">LOITER (定点)</button>
           <button class="btn btn-flight btn-red" onclick="sendCmd('LAND')">LAND (着陸)</button>
-          <button class="btn btn-flight btn-black" onclick="sendCmd('ALTHOLD')">ALT_HOLD</button>
-          <button class="btn btn-flight btn-black" onclick="sendCmd('STABILIZE')">STABILIZE</button>
           <button class="btn btn-flight btn-red" onclick="sendCmd('EMERGENCY_DISARM')">EMERGENCY</button>
         </div>
 
         <button class="btn-full-show" id="btnFullShow" onclick="executeManeuver('FULL_SHOW','CMD:SHOW')">
-          本番フル自動ドローンショー 開始 (離陸 → 円 → 螺旋 → 半円 → 着陸)
+          本番ドローンショー 離陸開始 (8.5秒同期: 離陸 → 円 → 螺旋 → 鉄琴 → 旋回×2 → 降下着陸)
         </button>
 
         <div class="maneuver-btn-grid">
@@ -1050,17 +1006,28 @@
       <div class="stepper-card">
         <div class="sec-label">
           <span>ショー進行ステップ</span>
-          <span id="lblShowPhaseTag" style="color:var(--text-main); font-family:Consolas,monospace;">STANDBY</span>
+          <span style="display:flex; align-items:center; gap:10px;">
+            <span id="lblShowTimer" style="color:#38bdf8; font-family:Consolas,monospace; font-size:14.5px; font-weight:800;">0.00s / 121.03s</span>
+            <span id="lblShowPhaseTag" style="color:var(--text-main); font-family:Consolas,monospace;">STANDBY</span>
+          </span>
         </div>
         <div class="stepper-row">
-          <div class="step-pill" id="step_TAKEOFF">1. 離陸 (60cm)</div>
-          <div class="step-pill" id="step_HOVER_1">2. 待機1 (次:円)</div>
-          <div class="step-pill" id="step_CIRCLE">3. 真円360°</div>
-          <div class="step-pill" id="step_HOVER_2">4. 待機2 (次:螺旋)</div>
-          <div class="step-pill" id="step_SPIRAL">5. 螺旋上昇</div>
-          <div class="step-pill" id="step_HOVER_3">6. 待機3 (次:半円)</div>
-          <div class="step-pill" id="step_SEMICIRCLE">7. 半円往復</div>
-          <div class="step-pill" id="step_LANDING">8. 着陸・停止</div>
+          <div class="step-pill" id="step_TAKEOFF">1. 離陸 (80cm)<small>8.52-16.70s (8.2s)</small></div>
+          <div class="step-pill" id="step_CIRCLE_1">2. 円旋回<small>16.70-33.06s (16.4s)</small></div>
+          <div class="step-pill" id="step_SPIRAL">3. らせん上昇<small>33.06-49.43s (16.4s)</small></div>
+          <div class="step-pill" id="step_GLOCK">4. 鉄琴ホバー<small>49.43-65.79s (16.4s)</small></div>
+          <div class="step-pill" id="step_CIRCLE_2">5. 演目①<small>65.79-82.15s (16.4s)</small></div>
+          <div class="step-pill" id="step_CW_8S">6. 時計回り<small>82.15-90.34s (8.2s)</small></div>
+          <div class="step-pill" id="step_CCW_8S">7. 反時計回り<small>90.34-98.52s (8.2s)</small></div>
+          <div class="step-pill" id="step_LANDING">8. 降下→着陸<small>98.52-120.03s (21.5s)</small></div>
+        </div>
+        <div style="margin-top:6px;">
+          <div style="width:100%; height:6px; background:#0e1014; border:1px solid var(--border-light); border-radius:3px; overflow:hidden;">
+            <div id="showProgressFill" style="width:0%; height:100%; background:linear-gradient(90deg, #38bdf8, #3b82f6); transition:width 0.1s linear;"></div>
+          </div>
+          <div id="lblNextCueCountdown" style="font-size:10.5px; color:var(--text-sub); margin-top:3px; text-align:right; font-family:Consolas,monospace;">
+            待機中 (SHOW押下で 8.52s から開始)
+          </div>
         </div>
       </div>
 
@@ -1074,7 +1041,7 @@
           <div class="stat-label">FLIGHT MODE</div>
           <div class="stat-val" id="cardMode">STABILIZE</div>
         </div>
-        <div class="stat-box">
+        <div class="stat-box" id="cardFlowBox">
           <div class="stat-label">OPTICAL FLOW</div>
           <div class="stat-val" id="cardFlow" style="color:var(--accent-red);">QUAL: 0 (NO LOCK)</div>
         </div>
@@ -1178,8 +1145,8 @@ const MANEUVER_INFO = {
     })
   },
   FULL_SHOW: {
-    label: "本番フル自動ドローンショー (FULL SHOW)",
-    desc: "離陸 → 待機1(次:円) → 真円360° → 待機2(次:螺旋) → 螺旋上昇 → 待機3(次:半円) → 半円往復 → 着陸",
+    label: "本番ドローンショー (121.03秒 音楽同期)",
+    desc: "8.52s離陸(80cm) → 円旋回(16s) → らせん上昇(140cm) → 鉄琴ホバー → 演目①(16s) → 時計8s → 反時計8s → らせん降下・着陸",
     color: "#3b82f6",
     xy_points: [],
     yz_points: []
@@ -1188,72 +1155,86 @@ const MANEUVER_INFO = {
 MANEUVER_INFO.CIRCLE = MANEUVER_INFO.ATT_CIRCLE;
 
 const SHOW_PHASE_MAP = {
-  SHOW_TAKEOFF: {
+  SHOW_WAIT: {
     previewKey: "ATT_CIRCLE",
-    banner: "離陸上昇中 | 次の動作: 1. 真円旋回 (360°)",
+    banner: "地上待機中 (0〜8.52s) | 8.52sで離陸開始",
     color: "#3b82f6",
     stepId: "step_TAKEOFF",
-    nextStepId: "step_CIRCLE"
+    nextStepId: "step_CIRCLE_1"
+  },
+  SHOW_TAKEOFF: {
+    previewKey: "ATT_CIRCLE",
+    banner: "離陸上昇中 (8.52〜16.70s / 80cm) | 次: 円旋回 (16.36s)",
+    color: "#3b82f6",
+    stepId: "step_TAKEOFF",
+    nextStepId: "step_CIRCLE_1"
   },
   SHOW_HOVER_1: {
     previewKey: "ATT_CIRCLE",
-    banner: "ホバリング待機中 (3s) | 次の動作を表示中: 1. 真円旋回 (360°)",
+    banner: "離陸後ホバリング (80cm) | 次: 16.70s 円旋回 (16.36s)",
     color: "#3b82f6",
-    stepId: "step_HOVER_1",
-    nextStepId: "step_CIRCLE"
+    stepId: "step_TAKEOFF",
+    nextStepId: "step_CIRCLE_1"
   },
-  SHOW_CIRCLE: {
+  SHOW_CIRCLE_1: {
     previewKey: "ATT_CIRCLE",
-    banner: "実行中: 1. 真円旋回 (半径0.7m / 360° / 高度60cm)",
+    banner: "実行中 (16.70〜33.06s): 円旋回 (R=1.0m / 16.36s / 80cm)",
     color: "#3b82f6",
-    stepId: "step_CIRCLE",
-    nextStepId: null
-  },
-  SHOW_HOVER_2: {
-    previewKey: "SPIRAL",
-    banner: "ホバリング待機中 (2s) | 次の動作を表示中: 2. 螺旋上昇旋回 (60cm→105cm)",
-    color: "#3b82f6",
-    stepId: "step_HOVER_2",
+    stepId: "step_CIRCLE_1",
     nextStepId: "step_SPIRAL"
   },
-  SHOW_SPIRAL: {
+  SHOW_SPIRAL_UP: {
     previewKey: "SPIRAL",
-    banner: "実行中: 2. 螺旋上昇旋回 (半径0.7m / 高度60cm → 105cm)",
+    banner: "実行中 (33.06〜49.43s): らせん上昇 (80cm → 140cm / 16.37s)",
     color: "#3b82f6",
     stepId: "step_SPIRAL",
-    nextStepId: null
+    nextStepId: "step_GLOCK"
   },
-  SHOW_HOVER_3: {
-    previewKey: "SEMICIRCLE_RT",
-    banner: "上空ホバリング待機中 (2s) | 次の動作を表示中: 3. 半円往復 (180°往復)",
-    color: "#3b82f6",
-    stepId: "step_HOVER_3",
-    nextStepId: "step_SEMICIRCLE"
-  },
-  SHOW_SEMICIRCLE: {
-    previewKey: "SEMICIRCLE_RT",
-    banner: "実行中: 3. 半円往復 (180°往路 → 1.5s静止 → 180°復路)",
-    color: "#3b82f6",
-    stepId: "step_SEMICIRCLE",
-    nextStepId: null
-  },
-  SHOW_HOVER_FINAL: {
+  SHOW_GLOCK: {
     previewKey: "NONE",
-    banner: "最終ホバリング待機中 (2s) | 次の動作: 着陸降下・自動DISARM",
+    banner: "実行中 (49.43〜65.79s): 鉄琴パート静止ホバリング (140cm)",
+    color: "#3b82f6",
+    stepId: "step_GLOCK",
+    nextStepId: "step_CIRCLE_2"
+  },
+  SHOW_CIRCLE_2: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (65.79〜82.15s): 円旋回① / 演目パターン (16.36s / 140cm)",
+    color: "#3b82f6",
+    stepId: "step_CIRCLE_2",
+    nextStepId: "step_CW_8S"
+  },
+  SHOW_CW_8S: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (82.15〜90.335s): 8秒円旋回・時計回り (140cm)",
+    color: "#3b82f6",
+    stepId: "step_CW_8S",
+    nextStepId: "step_CCW_8S"
+  },
+  SHOW_CCW_8S: {
+    previewKey: "ATT_CIRCLE",
+    banner: "実行中 (90.335〜98.52s): 8秒円旋回・反時計回り (140cm)",
+    color: "#3b82f6",
+    stepId: "step_CCW_8S",
+    nextStepId: "step_LANDING"
+  },
+  SHOW_SPIRAL_DN: {
+    previewKey: "SPIRAL",
+    banner: "実行中 (98.52〜114.88s): らせん降下 (140cm → 55cm / 16.36s)",
     color: "#ef4444",
     stepId: "step_LANDING",
     nextStepId: null
   },
   SHOW_LANDING: {
     previewKey: "NONE",
-    banner: "着陸降下中 | 接地検知(LiDAR ≤ 6cm)で自動DISARM",
+    banner: "着陸降下中 (114.88〜120.03s) | 接地検知で自動DISARM",
     color: "#ef4444",
     stepId: "step_LANDING",
     nextStepId: null
   },
   SHOW_COMPLETE: {
     previewKey: "NONE",
-    banner: "全演目完了 (Touchdown & Disarmed)",
+    banner: "ショーが終了しました (Touchdown & Disarmed)",
     color: "#3b82f6",
     stepId: "step_LANDING",
     nextStepId: null
@@ -1261,8 +1242,8 @@ const SHOW_PHASE_MAP = {
 };
 
 const STEP_ORDER = [
-  "step_TAKEOFF", "step_HOVER_1", "step_CIRCLE", "step_HOVER_2",
-  "step_SPIRAL", "step_HOVER_3", "step_SEMICIRCLE", "step_LANDING"
+  "step_TAKEOFF", "step_CIRCLE_1", "step_SPIRAL", "step_GLOCK",
+  "step_CIRCLE_2", "step_CW_8S", "step_CCW_8S", "step_LANDING"
 ];
 
 const MANEUVER_BUTTON_IDS = [
@@ -1301,6 +1282,7 @@ const state = {
   maneuverStartY: 0.0,
   maneuverStartYaw: 0.0,
   demoStartMs: performance.now(),
+  showClockStartMs: null,
 
   trail3D: [],
   fullTrail3D: [],
@@ -1392,6 +1374,11 @@ function applyPrivilegeMode() {
     if (btnTrail && !state.showAllTrailMode) {
       btnTrail.textContent = "軌跡: 直近5秒";
     }
+    if (!state.wasShowActive && !state.endModalShown &&
+        !(state.overrideStr && state.overrideStr.startsWith("SHOW_")) &&
+        !state._standbyDismissed) {
+      openShowStandbyModal();
+    }
   } else {
     document.body.classList.remove("viewer-mode");
     if (viewerBadge) viewerBadge.style.display = "none";
@@ -1457,9 +1444,20 @@ function applyBackendTelemetry(d) {
 
   if (state.armed) {
     if (state.overrideStr && state.overrideStr.startsWith("SHOW_")) {
+      if (state.activeManeuver !== "FULL_SHOW") {
+        state.activeManeuver = "FULL_SHOW";
+        updateManeuverButtonStyles();
+      }
+      if (state.showClockStartMs === null) {
+        state.showClockStartMs = performance.now() - 8520;
+      }
       state.wasShowActive = true;
       state.endModalShown = false;
       state.showAllTrailMode = false;
+      closeShowStandbyModal(true);
+    }
+    if (state.posZ > 0.15) {
+      closeShowStandbyModal(true);
     }
     recordTrailPoint(state.posX, state.posY, state.posZ);
   } else if (state.wasShowActive && !state.endModalShown) {
@@ -1657,6 +1655,7 @@ function executeManeuver(maneuverKey, bleCmd) {
   state.maneuverStartY = state.posY;
   state.maneuverStartYaw = state.yaw;
   state.demoStartMs = performance.now();
+  state.showClockStartMs = (maneuverKey === "FULL_SHOW") ? (performance.now() - 8520) : null;
 
   updateManeuverButtonStyles();
 
@@ -1852,61 +1851,69 @@ function updateDemoSimulation(nowMs) {
   const m = state.activeManeuver;
 
   if (m === "FULL_SHOW") {
-    const t = elapsed % 46.0;
-    if (t < 3.0) {
-      state.posX = 0.0; state.posY = 0.0; state.posZ = (t / 3.0) * 0.60;
+    const t = 8.52 + (elapsed % 112.51); // 8.52s離陸スタート 〜 121.03s
+    if (t < 13.5) {
+      const u = (t - 8.52) / (13.5 - 8.52);
+      state.posX = 0.0; state.posY = 0.0; state.posZ = u * 0.80;
       state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
       state.flightMode = "ALT"; state.overrideStr = "SHOW_TAKEOFF";
-    } else if (t < 6.0) {
-      state.posX = 0.0; state.posY = 0.0; state.posZ = 0.60;
+    } else if (t < 16.70) {
+      state.posX = 0.0; state.posY = 0.0; state.posZ = 0.80;
       state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
       state.flightMode = "LOI"; state.overrideStr = "SHOW_HOVER_1";
       state.maneuverStartX = 0.0; state.maneuverStartY = 0.0; state.maneuverStartYaw = 0.0;
-    } else if (t < 16.0) {
-      const tc = t - 6.0;
-      const th = (2.0 * Math.PI / 10.0) * tc;
-      state.posX = 0.70 * Math.sin(th);
-      state.posY = 0.70 * (1.0 - Math.cos(th));
-      state.posZ = 0.60;
-      state.roll = 0.05 * Math.sin(th); state.pitch = -0.035; state.yaw = th;
-      state.flightMode = "CIR"; state.overrideStr = "SHOW_CIRCLE";
-    } else if (t < 18.0) {
-      state.posX = 0.0; state.posY = 0.0; state.posZ = 0.60;
+    } else if (t < 33.06) {
+      const th = (2.0 * Math.PI / 16.36) * (t - 16.70);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 0.80;
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CIRCLE_1";
+    } else if (t < 49.43) {
+      const ts = t - 33.06;
+      const th = (2.0 * Math.PI / 16.37) * ts;
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 0.80 + 0.60 * (ts / 16.37);
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "SPI"; state.overrideStr = "SHOW_SPIRAL_UP";
+    } else if (t < 65.79) {
+      state.posX = 0.0; state.posY = 0.0; state.posZ = 1.40;
       state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
-      state.flightMode = "LOI"; state.overrideStr = "SHOW_HOVER_2";
-      state.maneuverStartX = 0.0; state.maneuverStartY = 0.0; state.maneuverStartYaw = 0.0;
-    } else if (t < 28.0) {
-      const ts = t - 18.0;
-      const th = (2.0 * Math.PI / 10.0) * ts;
-      state.posX = 0.70 * Math.sin(th);
-      state.posY = 0.70 * (1.0 - Math.cos(th));
-      state.posZ = 0.60 + 0.45 * (ts / 10.0);
-      state.roll = 0.05 * Math.sin(th); state.pitch = -0.035; state.yaw = th;
-      state.flightMode = "SPI"; state.overrideStr = "SHOW_SPIRAL";
-    } else if (t < 30.0) {
-      state.posX = 0.0; state.posY = 0.0; state.posZ = 1.05;
-      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
-      state.flightMode = "LOI"; state.overrideStr = "SHOW_HOVER_3";
-      state.maneuverStartX = 0.0; state.maneuverStartY = 0.0; state.maneuverStartYaw = 0.0;
-    } else if (t < 42.0) {
-      const tsem = t - 30.0;
-      state.posZ = 1.05;
-      let th = 0.0;
-      if (tsem < 5.0) th = Math.PI * (tsem / 5.0);
-      else if (tsem < 6.5) th = Math.PI;
-      else th = Math.PI * (1.0 - (tsem - 6.5) / 5.5);
-      state.posX = 0.70 * Math.sin(th);
-      state.posY = 0.70 * (1.0 - Math.cos(th));
-      state.roll = 0.04 * Math.sin(th); state.pitch = -0.035; state.yaw = th;
-      state.flightMode = "SEM"; state.overrideStr = "SHOW_SEMICIRCLE";
-    } else if (t < 44.0) {
-      state.posX = 0.0; state.posY = 0.0; state.posZ = 0.60;
-      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
-      state.flightMode = "LOI"; state.overrideStr = "SHOW_HOVER_FINAL";
+      state.flightMode = "LOI"; state.overrideStr = "SHOW_GLOCK";
+    } else if (t < 82.15) {
+      const th = (2.0 * Math.PI / 16.36) * (t - 65.79);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CIRCLE_2";
+    } else if (t < 90.335) {
+      const th = (2.0 * Math.PI / 8.185) * (t - 82.15);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.05 * Math.sin(th); state.pitch = -0.04; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CW_8S";
+    } else if (t < 98.52) {
+      const th = -(2.0 * Math.PI / 8.185) * (t - 90.335);
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40;
+      state.roll = 0.05 * Math.sin(th); state.pitch = -0.04; state.yaw = th;
+      state.flightMode = "CIR"; state.overrideStr = "SHOW_CCW_8S";
+    } else if (t < 114.88) {
+      const ts = t - 98.52;
+      const th = (2.0 * Math.PI / 16.36) * ts;
+      state.posX = 1.00 * Math.sin(th);
+      state.posY = 1.00 * (1.0 - Math.cos(th));
+      state.posZ = 1.40 - 0.85 * (ts / 16.36);
+      state.roll = 0.03 * Math.sin(th); state.pitch = -0.025; state.yaw = th;
+      state.flightMode = "SPI"; state.overrideStr = "SHOW_SPIRAL_DN";
     } else {
       state.posX = 0.0; state.posY = 0.0;
-      state.posZ = Math.max(0.0, 0.60 - (t - 44.0) * 0.35);
-      state.roll = 0.0; state.pitch = 0.0;
+      state.posZ = Math.max(0.0, 0.55 - (t - 114.88) * 0.14);
+      state.roll = 0.0; state.pitch = 0.0; state.yaw = 0.0;
       state.flightMode = "LND";
       state.overrideStr = state.posZ <= 0.05 ? "SHOW_COMPLETE" : "SHOW_LANDING";
     }
@@ -2677,7 +2684,44 @@ function updateTelemetryDOM(eff) {
     if (lbl) lbl.textContent = `本番ショー進行中: ${eff.banner}`;
   }
 
+  const timerEl = document.getElementById("lblShowTimer");
   const phaseTag = document.getElementById("lblShowPhaseTag");
+  let showSec = 0.0;
+  if (state.activeManeuver === "FULL_SHOW") {
+    if (state.demoMode) {
+      showSec = 8.52 + (((performance.now() - state.demoStartMs) / 1000.0) % 112.51);
+    } else if (state.showClockStartMs !== null) {
+      showSec = Math.min(121.03, (performance.now() - state.showClockStartMs) / 1000.0);
+    } else {
+      showSec = 8.52;
+    }
+  }
+  if (timerEl) {
+    timerEl.textContent = `${showSec.toFixed(2)}s / 121.03s`;
+  }
+  const progEl = document.getElementById("showProgressFill");
+  const nextCueEl = document.getElementById("lblNextCueCountdown");
+  if (progEl) {
+    const pct = state.activeManeuver === "FULL_SHOW"
+      ? Math.max(0, Math.min(100, ((showSec - 8.52) / (121.03 - 8.52)) * 100))
+      : 0;
+    progEl.style.width = `${pct.toFixed(1)}%`;
+  }
+  if (nextCueEl) {
+    if (state.activeManeuver === "FULL_SHOW") {
+      const cues = [
+        [16.70, "円旋回①"], [33.06, "らせん上昇"], [49.43, "鉄琴ホバー"],
+        [65.79, "演目① (16s)"], [82.15, "時計8s"], [90.335, "反時計8s"],
+        [98.52, "らせん降下"], [114.88, "着陸"], [120.03, "完了・消灯"]
+      ];
+      const nxt = cues.find(c => showSec < c[0]);
+      nextCueEl.textContent = nxt
+        ? `次の切替 [${nxt[1]}] まであと ${(nxt[0] - showSec).toFixed(1)}s`
+        : "ショーが終了しました (121.03s)";
+    } else {
+      nextCueEl.textContent = "待機中 (SHOW押下で 8.52s から開始)";
+    }
+  }
   if (phaseTag) {
     phaseTag.textContent = state.activeManeuver === "FULL_SHOW" ? state.overrideStr : state.activeManeuver;
   }
@@ -2704,16 +2748,20 @@ function updateTelemetryDOM(eff) {
   if (cMode) cMode.textContent = MODE_LABELS[state.flightMode] || state.flightMode;
 
   const cFlow = document.getElementById("cardFlow");
+  const cFlowBox = document.getElementById("cardFlowBox");
   if (cFlow) {
     if (state.flowQuality >= 50) {
       cFlow.textContent = `QUAL: ${state.flowQuality} (LOCK)`;
       cFlow.style.color = "#e2e8f0";
+      if (cFlowBox) cFlowBox.classList.remove("flow-alert");
     } else if (state.flowQuality > 0) {
       cFlow.textContent = `QUAL: ${state.flowQuality} (LOW)`;
-      cFlow.style.color = "#94a3b8";
+      cFlow.style.color = "#fecaca";
+      if (cFlowBox) cFlowBox.classList.add("flow-alert");
     } else {
       cFlow.textContent = "QUAL: 0 (NO LOCK)";
-      cFlow.style.color = "#ef4444";
+      cFlow.style.color = "#fecaca";
+      if (cFlowBox) cFlowBox.classList.add("flow-alert");
     }
   }
 
@@ -2728,23 +2776,22 @@ function updateTelemetryDOM(eff) {
     }
   }
 
-  // Auto trigger Space Club Promo Modal upon show completion
+  // Auto trigger Show End Modal upon show completion
   if (state.overrideStr === "SHOW_COMPLETE" && !state._promoTriggered) {
     state._promoTriggered = true;
+    state.endModalShown = true;
     setTimeout(() => {
-      openPromoModal();
+      openShowEndModal();
     }, 1200);
   }
 }
 
 function openPromoModal() {
-  const modal = document.getElementById("promoModal");
-  if (modal) modal.classList.add("active");
+  openShowEndModal();
 }
 
 function closePromoModal() {
-  const modal = document.getElementById("promoModal");
-  if (modal) modal.classList.remove("active");
+  closeShowEndModal();
 }
 
 function renderLoop(nowMs) {
@@ -2765,13 +2812,38 @@ window.addEventListener("DOMContentLoaded", () => {
   requestAnimationFrame(renderLoop);
 });
 </script>
+<!-- ショー開演待機モーダル -->
+<div id="showStandbyModal" style="display:none; position:fixed; inset:0; background:rgba(7,11,20,0.90); backdrop-filter:blur(8px); z-index:9998; align-items:center; justify-content:center; padding:16px;">
+  <div style="background:linear-gradient(145deg, #11192b, #0b111e); border:1px solid #2b4570; border-radius:16px; max-width:420px; width:100%; padding:26px 24px; color:#f0f6fc; box-shadow:0 16px 40px rgba(0,0,0,0.65); text-align:center; font-family:sans-serif;">
+    <div style="font-size:13px; color:#38bdf8; letter-spacing:2px; font-weight:700; margin-bottom:8px;">SPACE CLUB DRONE SHOW 2026</div>
+    <div style="font-size:32px; margin-bottom:8px;">🚀✨</div>
+    <h2 style="margin:0 0 10px 0; font-size:21px; color:#ffffff; line-height:1.4;">ショーの開演まで<br>しばらくお待ちください</h2>
+    <p style="margin:0 0 20px 0; font-size:13.5px; color:#94a3b8; line-height:1.6;">
+      ただいま機体の準備を行っています。<br>ショーが始まると自動で飛行画面に切り替わります！
+    </p>
+
+    <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px; margin-bottom:16px;">
+      <div style="font-size:12px; color:#cbd5e1; margin-bottom:10px; font-weight:600;">待ち時間に宇宙クラブをチェック！</div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <a href="https://tus-spaceclub.github.io/spaceclub_homepage/" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#1e293b; color:#38bdf8; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">🌐 公式ホームページはこちら</a>
+        <a href="https://www.instagram.com/space_club.tus?utm_source=ig_web_button_share_sheet&dmpr=ZDNlZDc0MzIxNw==" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%); color:#fff; text-decoration:none; font-weight:600; font-size:14px;">📸 Instagram はこちら</a>
+        <a href="https://x.com/SpaceClub_TUS?s=20" target="_blank" rel="noopener" style="display:block; padding:10px; border-radius:8px; background:#000000; color:#ffffff; text-decoration:none; font-weight:600; font-size:14px; border:1px solid #334155;">𝕏 (旧Twitter) はこちら</a>
+      </div>
+    </div>
+
+    <button onclick="closeShowStandbyModal(false)" style="background:transparent; border:1px solid #475569; color:#cbd5e1; padding:8px 20px; border-radius:8px; font-size:13px; cursor:pointer;">
+      画面を見る（閉じる）
+    </button>
+  </div>
+</div>
+
 <!-- ショー終了・全体軌跡・宇宙クラブSNS広告モーダル -->
 <div id="showEndModal" style="display:none; position:fixed; inset:0; background:rgba(7,11,20,0.88); backdrop-filter:blur(8px); z-index:9999; align-items:center; justify-content:center; padding:16px;">
   <div style="background:linear-gradient(145deg, #11192b, #0b111e); border:1px solid #2b4570; border-radius:16px; max-width:420px; width:100%; padding:24px; color:#f0f6fc; box-shadow:0 16px 40px rgba(0,0,0,0.6); text-align:center; font-family:sans-serif;">
     <div style="font-size:13px; color:#38bdf8; letter-spacing:2px; font-weight:700; margin-bottom:6px;">SPACE CLUB DRONE SHOW 2026</div>
-    <h2 style="margin:0 0 10px 0; font-size:22px; color:#ffffff;">ご観覧ありがとうございました！</h2>
+    <h2 style="margin:0 0 10px 0; font-size:22px; color:#ffffff;">ショーが終了しました</h2>
     <p style="margin:0 0 20px 0; font-size:14px; color:#94a3b8; line-height:1.5;">
-      本日のドローンショーは終了しました。<br>機体が描いた全体の飛行軌跡や、宇宙クラブの最新情報は以下からご覧いただけます！
+      ご観覧ありがとうございました！<br>機体が描いた全体の飛行軌跡や、宇宙クラブの最新情報は以下からご覧いただけます！
     </p>
 
     <button onclick="viewFullTrail()" style="width:100%; padding:12px 16px; margin-bottom:14px; border-radius:10px; border:none; background:linear-gradient(90deg, #0ea5e9, #3b82f6); color:#fff; font-size:15px; font-weight:700; cursor:pointer; box-shadow:0 4px 12px rgba(14,165,233,0.4);">
@@ -2799,12 +2871,25 @@ window.addEventListener("DOMContentLoaded", () => {
   <button id="btnToggleFullTrail" onclick="toggleFullTrailView()" style="background:rgba(15,23,42,0.85); color:#38bdf8; border:1px solid #38bdf8; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
     軌跡: 直近5秒
   </button>
+  <button onclick="openShowStandbyModal()" style="background:rgba(15,23,42,0.85); color:#fbbf24; border:1px solid #f59e0b; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
+    ⏳ 開演待機
+  </button>
   <button onclick="openShowEndModal()" style="background:rgba(15,23,42,0.85); color:#f8fafc; border:1px solid #64748b; border-radius:20px; padding:7px 14px; font-size:12px; font-weight:700; cursor:pointer; backdrop-filter:blur(4px);">
     🚀 宇宙クラブ
   </button>
 </div>
 
 <script>
+function openShowStandbyModal() {
+  state._standbyDismissed = false;
+  const m = document.getElementById("showStandbyModal");
+  if (m) m.style.display = "flex";
+}
+function closeShowStandbyModal(auto) {
+  if (!auto) state._standbyDismissed = true;
+  const m = document.getElementById("showStandbyModal");
+  if (m) m.style.display = "none";
+}
 function openShowEndModal() {
   const m = document.getElementById("showEndModal");
   if (m) m.style.display = "flex";

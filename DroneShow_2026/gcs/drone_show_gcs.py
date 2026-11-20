@@ -74,7 +74,7 @@ SHOW_PHASE_SEQUENCE = {
     },
     "SHOW_COMPLETE": {
         "key": "NONE",
-        "act_name": "ドローンショー全演目完了！ (安全DISARM停止)",
+        "act_name": "ショーが終了しました (安全DISARM停止)",
         "color": "#2ECC71"
     }
 }
@@ -1501,11 +1501,14 @@ class DroneShowGCS(ctk.CTk):
             )
 
         if self.flow_quality >= 50:
+            self.card_flow.configure(fg_color="#222B38", border_width=0)
             self.lbl_card_flow.configure(text=f"QUAL: {self.flow_quality} (GOOD)", text_color="#2ECC71")
         elif self.flow_quality > 0:
-            self.lbl_card_flow.configure(text=f"QUAL: {self.flow_quality} (LOW)", text_color="#F39C12")
+            self.card_flow.configure(fg_color="#5C1822", border_width=2, border_color="#FF4757")
+            self.lbl_card_flow.configure(text=f"QUAL: {self.flow_quality} (LOW)", text_color="#FF6B81")
         else:
-            self.lbl_card_flow.configure(text=f"QUAL: 0 (NO LOCK)", text_color="#FF4757")
+            self.card_flow.configure(fg_color="#5C1822", border_width=2, border_color="#FF4757")
+            self.lbl_card_flow.configure(text=f"QUAL: 0 (NO LOCK)", text_color="#FF6B81")
 
         if "OVERRIDE" in self.override_str or "ABORT" in self.override_str:
             self.lbl_card_override.configure(text="INTERVENED!", text_color="#FF4757")
