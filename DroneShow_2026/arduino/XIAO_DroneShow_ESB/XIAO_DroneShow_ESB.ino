@@ -1552,6 +1552,47 @@ void executeActiveManeuver()
 // ==============================================================================
 // ★ 本番フル自動ドローンショー シーケンス実行関数 (121.03秒 最終確定版)
 // ==============================================================================
+static const float SHOW_GEOFENCE_SOFT_M = 1.45f; // この半径を超えたら原点方向へ引き戻し開始
+static const float SHOW_GEOFENCE_HARD_M = 1.75f; // この半径に達したら旋回を止めて原点へ戻す
+
+void applyShowGeofence(uint16_t &rollCmd, uint16_t &pitchCmd, uint16_t &yawCmd)
+{
+  if (!posFresh() || !isfinite(localX) || !isfinite(localY)) return;
+
+  float dx = homeOriginX - localX;
+  float dy = homeOriginY - localY;
+  float distFromHome = sqrtf(dx * dx + dy * dy);
+  if (distFromHome <= SHOW_GEOFENCE_SOFT_M) return;
+
+  float bodyFwd   =  dx * cosf(actualYawRad) + dy * sinf(actualYawRad);
+  float bodyRight = -dx * sinf(actualYawRad) + dy * cosf(actualYawRad);
+  float ux = bodyFwd / distFromHome;
+  float uy = bodyRight / distFromHome;
+
+  float pullSpeedMS = constrain((distFromHome - SHOW_GEOFENCE_SOFT_M) * 1.2f, 0.15f, 0.55f);
+  int16_t pullPitch = (int16_t)(ux * pullSpeedMS * VEL_TO_PWM_XY);
+  if (fabsf(ux) > 0.10f) pullPitch += (ux > 0.0f) ? LOITER_STICK_DZ_US : -LOITER_STICK_DZ_US;
+  int16_t pullRoll = (int16_t)(uy * pullSpeedMS * VEL_TO_PWM_XY);
+  if (fabsf(uy) > 0.10f) pullRoll += (uy > 0.0f) ? LOITER_STICK_DZ_US : -LOITER_STICK_DZ_US;
+
+  pullPitch = constrain(pullPitch, -MAX_MANEUVER_HORIZ_PWM, MAX_MANEUVER_HORIZ_PWM);
+  pullRoll  = constrain(pullRoll,  -MAX_MANEUVER_HORIZ_PWM, MAX_MANEUVER_HORIZ_PWM);
+
+  uint16_t homeRoll  = (uint16_t)(1500 + pullRoll);
+  uint16_t homePitch = (uint16_t)(1500 - pullPitch);
+
+  if (distFromHome >= SHOW_GEOFENCE_HARD_M) {
+    rollCmd  = homeRoll;
+    pitchCmd = homePitch;
+    yawCmd   = 0;
+  } else {
+    float w = constrain((distFromHome - SHOW_GEOFENCE_SOFT_M) / (SHOW_GEOFENCE_HARD_M - SHOW_GEOFENCE_SOFT_M), 0.0f, 1.0f);
+    float basePitch = (pitchCmd == 0) ? 1500.0f : (float)pitchCmd;
+    rollCmd  = (uint16_t)(1500 + (int16_t)((float)pullRoll * w));
+    pitchCmd = (uint16_t)(basePitch * (1.0f - w) + (float)homePitch * w);
+  }
+}
+
 void runShowCircleStep(float startAltCm, float climbCm, float periodS, float radiusM,
                        uint32_t phaseElapsedMs, float dir = 1.0f, bool reversePitch = false)
 {
@@ -1594,7 +1635,9 @@ void runShowCircleStep(float startAltCm, float climbCm, float periodS, float rad
   float ffVelUpCmS = (climbCm / fmaxf(1.0f, periodS)) * (climbCm >= 0.0f ? 1.5f : 1.0f);
   uint16_t thrCmd = computeThrottlePwmFromLidar(currentTargetAltCm, ffVelUpCmS);
 
-  sendRcChannelsOverride(0, pitchCmd, thrCmd, yawCmd);
+  uint16_t rollCmd = 0;
+  applyShowGeofence(rollCmd, pitchCmd, yawCmd);
+  sendRcChannelsOverride(rollCmd, pitchCmd, thrCmd, yawCmd);
 }
 
 void executeFullShowSequence()
@@ -1708,9 +1751,10 @@ void executeFullShowSequence()
     }
 
     case ShowPhase::SHOW_HOVER_GLOCK: {
-      // 49.43〜65.79秒: ホバリングしてLEDで魅せる (49.43-61.70s) + ホバリング継続 (61.70-65.79s)
-      uint16_t holdThr = computeThrottlePwmFromLidar(140.0f, 0.0f);
-      sendRcChannelsOverride(0, 0, holdThr, 0);
+      // 49.43〜65.79秒: ホーム原点へゆっくり戻しつつホバリングしてLEDで魅せる
+      maneuverOriginX = homeOriginX;
+      maneuverOriginY = homeOriginY;
+      trackPosition3D(0.0f, 0.0f, 140.0f, 0.0f, 0.0f, 0.0f);
 
       if (showElapsedMs >= 65790) {
         Serial.print("[SHOW 65.79s] Starting Act (65.79-82.15s) Pattern ");
