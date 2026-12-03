@@ -611,7 +611,7 @@ async def update_cloudflare_worker_redirect(target_url: str, backend: DroneShowW
     _load_local_env()
     account_id = os.environ.get("CF_ACCOUNT_ID", "").strip()
     api_token = os.environ.get("CF_API_TOKEN", "").strip()
-    cf_email = os.environ.get("CF_EMAIL", "ymori8143@gmail.com").strip() or "ymori8143@gmail.com"
+    cf_email = os.environ.get("CF_EMAIL", "").strip()
     worker_name = os.environ.get("CF_WORKER_NAME", "droneshow").strip() or "droneshow"
     fixed_url = os.environ.get("CF_FIXED_URL", "https://droneshow.ymori8143.workers.dev").strip()
 
