@@ -1,7 +1,7 @@
-# Mark vendored MAVLink headers so GitHub Linguist reports project source languages accurately
+# Exclude vendored MAVLink C headers from GitHub language statistics
 MAVLink/** linguist-vendored
 src/** linguist-vendored
-DroneShow_2026/arduino/**/src/** linguist-vendored
+DroneShow_2026/arduino/*/src/** linguist-vendored
 HikoRobo_2026_Archive/src/** linguist-vendored
 *.csv linguist-generated
 *.param linguist-generated
