@@ -605,7 +605,7 @@ def _load_local_env():
 
 async def update_cloudflare_worker_redirect(target_url: str, backend: DroneShowWebBackend = None):
     """
-    Update Cloudflare Worker (e.g. https://droneshow.ymori8143.workers.dev)
+    Update Cloudflare Worker (e.g. https://your-worker.example.workers.dev)
     so the fixed QR code always 302-redirects to the latest trycloudflare.com URL.
     """
     _load_local_env()
@@ -613,10 +613,10 @@ async def update_cloudflare_worker_redirect(target_url: str, backend: DroneShowW
     api_token = os.environ.get("CF_API_TOKEN", "").strip()
     cf_email = os.environ.get("CF_EMAIL", "").strip()
     worker_name = os.environ.get("CF_WORKER_NAME", "droneshow").strip() or "droneshow"
-    fixed_url = os.environ.get("CF_FIXED_URL", "https://droneshow.ymori8143.workers.dev").strip()
+    fixed_url = os.environ.get("CF_FIXED_URL", "").strip()
 
-    if not account_id or not api_token:
-        print("[INFO] Cloudflare Worker 自動更新スキップ: gcs/.env に CF_ACCOUNT_ID と CF_API_TOKEN を設定してください。")
+    if not account_id or not api_token or not fixed_url:
+        print("[INFO] Cloudflare Worker 自動更新スキップ: gcs/.env に CF_ACCOUNT_ID, CF_API_TOKEN, CF_FIXED_URL を設定してください。")
         return None
 
     worker_js = (

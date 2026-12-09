@@ -12,3 +12,8 @@ tests/telemetry_packets.txt
 eeprom.bin
 *.log
 .env
+**/.env
+*.mp4
+*.mov
+*.pptx
+DroneShow_2026/exports/

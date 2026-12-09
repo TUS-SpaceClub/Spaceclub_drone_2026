@@ -4,19 +4,14 @@
     <pose>0 0 0 0 0 0</pose>
 
     <!-- ==================================================================== -->
-    <!-- Base Link: Real NTM Drone Airframe (試作機No5)                         -->
-    <!-- All-up weight target: 277.4g (0.2774 kg)                             -->
-    <!-- CG Offset: +15mm along +Y (Right offset)                             -->
+    <!-- Base Link: NTM Drone Airframe (CAD geometry + approximate inertia    -->
+    <!-- for pre-flight MAVLink / state-transition SITL checks)               -->
     <!-- ==================================================================== -->
     <link name="base_link">
       <velocity_decay>
         <linear>0.0</linear>
         <angular>0.0</angular>
       </velocity_decay>
-      <!-- Base mass 0.2584 kg + IMU 0.005 kg + 4 rotors (4 * 0.0035 kg) = 0.2774 kg (277.4g exact) -->
-      <!-- Inertial pose Y = +0.0161m yields total model CG Y = +0.0150m (+15.0mm) -->
-      <!-- Base mass 0.2634 kg + 4 rotors (4 * 0.0035 kg) = 0.2774 kg (277.40g exact) -->
-      <!-- Inertial pose Y = +0.015797m yields total model CG Y = +0.0150m (+15.0mm exact) -->
       <inertial>
         <pose>0 0.000000 0.00491 0 0 0</pose>
         <mass>0.2634</mass>

@@ -1,52 +1,36 @@
-﻿# Spaceclub_drone_2026
+﻿# Spaceclub Drone 2026
 
-Autonomous indoor UAV flight-control software, Python/Web Ground Control Station (GCS), and Gazebo SITL verification scripts developed for the Tokyo University of Science Space Club indoor drone show (Ridaisai 2026).
+東京理科大学 宇宙クラブ ドローン班（2026年度）の機体制御ファームウェア・地上局（GCS）・シミュレーション関連リポジトリです。
 
-Project overview page: https://tus-spaceclub.github.io/spaceclub_homepage/ridaisai.html
+## ディレクトリ構成
 
-## Overview
+| パス | 内容 |
+| :--- | :--- |
+| [`DroneShow_2026/`](DroneShow_2026/README.md) | **2026年度 理大祭 屋内自律ドローンショー**（XIAO nRF52840 / 2.4GHz ESB無線 / Python Web GCS / 観客向け3D配信 / Gazebo SITL初期環境） |
+| [`HikoRobo_2026_Archive/`](HikoRobo_2026_Archive/) | **飛行ロボコン関連アーカイブ**（ミッションエディタ、初期BLE/MAVLinkスケッチ、パラメータ設定など） |
+| `MAVLink/`, `src/` | Arduino 向け MAVLink v2 Cライブラリヘッダ |
+| `Spaceclub_drone_show.ino`, `XIAO_MAVLink_Bluetooth.ino`, `drone_gcs_ble.py` | 初期プロトタイプ（MAVLink–BLE ブリッジ・自動旋回テスト） |
 
-The system executes pre-programmed indoor trajectories on custom 277 g quadrotors without GPS or external motion capture, combining:
+> ドローンショーシステムの詳細・セットアップ・実施実績については [**`DroneShow_2026/README.md`**](DroneShow_2026/README.md) を参照してください。
 
-- **Flight controller:** ArduCopter (MicoAir405v2) with downward optical flow and LiDAR (MATEKSYS 3901-L0X)
-- **Companion MCU:** Seeed XIAO nRF52840 running a supervisory state machine over MAVLink2 (UART, 115200 bps) and BLE / ESB wireless telemetry
-- **Ground Control Station:** Python desktop GCS and web-based telemetry viewer with CSV flight logging
-- **Simulation:** ArduPilot SITL + Gazebo Harmonic indoor test world and automated regression checks
+---
 
-## My Contributions
+## 共通セットアップ（Seeed XIAO nRF52840 / Arduino IDE）
 
-This is a student team repository (7-member project). My main contributions are:
+### 1. Arduino IDE の準備
+1. **ボード追加**: 「ファイル」＞「基本設定」の「追加のボードマネージャのURL」に以下を追加します。
+   ```text
+   https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json
+   ```
+2. **ボードのインストール**: ボードマネージャから **Seeed nRF52** をインストールします。
+3. **ライブラリのインストール**: 必要に応じてライブラリマネージャから **ArduinoBLE** 等をインストールします。
 
-- Supervisory flight-control firmware on Seeed XIAO nRF52840 (MAVLink2 interface, switch-triggered takeoff/landing, failsafe handling, and maneuver sequencing)
-- Wireless telemetry design (BLE / ESB) and Python GCS / Web GCS for real-time monitoring and CSV logging
-- Flight-log analysis and iterative control tuning (switching circular trajectories from pure position tracking to forward-speed / yaw-rate feedforward with tilt-thrust compensation)
-- Gazebo SITL test setup for pre-flight validation
+### 2. ハードウェア配線（FC との UART 接続）
+- **XIAO D7 (RX)** ⇔ FC 側 UART **TX**
+- **XIAO D6 (TX)** ⇔ FC 側 UART **RX**
+- **GND** ⇔ **GND**
 
-## Example Physical Flight Log
+※ FC 側（Mission Planner 等）のシリアル設定はプロトコル `MAVLink2 (2)`、ボーレート `115200` を使用します。
 
-Logged on hardware (`DroneShow_2026/gcs/flight_logs/droneshow_log_20261111_135903.csv`) during an `ATT_CIRCLE` maneuver (9.8 s duration, 361.7 deg integrated yaw, 16.1 cm optical-flow closure drift, 0.65 ± 0.02 m LiDAR altitude):
-
-![Circular Flight Log](DroneShow_2026/docs/circular_flight_log_20261111.png)
-
-## Notes and Limitations
-
-- **Optical-flow drift:** Position estimates drift noticeably over low-texture indoor floors. Because closed-loop position tracking accumulated error during curved maneuvers, we adopted attitude-pitch feedforward with yaw-rate integration for circular trajectories.
-- **Safety overrides:** All autonomous sequences monitor RC pilot stick input and drop immediately to manual control if stick deviation exceeds the override threshold.
-- **Repository layout:** Active Ridaisai 2026 code lives under `DroneShow_2026/`. The `.ino` and `.py` files at the repository root and in `HikoRobo_2026_Archive/` are earlier prototypes kept for reference.
-
-## Directory Structure
-
-- `DroneShow_2026/arduino/` — Seeed XIAO nRF52840 sketches (`XIAO_DroneShow_ESB`, `XIAO_DroneShow_ESB_Dual`, `XIAO_Step1_Move_Test`, `XIAO_Takeoff_Landing_Test`)
-- `DroneShow_2026/gcs/` — Python GCS (`drone_show_gcs.py`, `drone_gcs_ble.py`), Web GCS (`drone_show_web_gcs.py`), telemetry protocol, and recorded CSV flight logs
-- `DroneShow_2026/simulation/` — Gazebo Harmonic world, SDF drone models, ArduPilot SITL parameters, and test scripts
-- `DroneShow_2026/parameter/` — ArduCopter parameter files validated on hardware
-
-## Running the GCS
-
-```bash
-cd DroneShow_2026/gcs
-pip install -r requirements.txt
-python drone_show_gcs.py
-```
-
-For firmware builds in Arduino IDE: install the `Seeed nRF52` board package and `ArduinoBLE`, select `Seeed XIAO nRF52840`, and compile the target sketch under `DroneShow_2026/arduino/`.
+> **注意（Arduino IDE の複数 `.ino` ファイル仕様）**:  
+> 同一フォルダ内に複数の `.ino` ファイルがあると結合してコンパイルされ、`setup()` / `loop()` の重複エラーになります。使用しないスケッチは別フォルダへ退避するか拡張子を変更してください。
