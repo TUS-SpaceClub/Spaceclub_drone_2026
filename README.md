@@ -7,7 +7,7 @@
 | パス | 内容 |
 | :--- | :--- |
 | [`DroneShow_2026/`](DroneShow_2026/README.md) | **2026年度 理大祭 屋内自律ドローンショー**（XIAO nRF52840 / 2.4GHz ESB無線 / Python Web GCS / 観客向け3D配信 / Gazebo SITL初期環境） |
-| [`HikoRobo_2026_Archive/`](HikoRobo_2026_Archive/) | **飛行ロボコン関連アーカイブ**（ミッションエディタ、初期BLE/MAVLinkスケッチ、パラメータ設定など） |
+| [`HikoRobo_2026_Archive/`](HikoRobo_2026_Archive/README.md) | **飛行ロボコン関連アーカイブ**（ミッションエディタ、初期BLE/MAVLinkスケッチ、パラメータ設定など） |
 | `MAVLink/`, `src/` | Arduino 向け MAVLink v2 Cライブラリヘッダ |
 | `Spaceclub_drone_show.ino`, `XIAO_MAVLink_Bluetooth.ino`, `drone_gcs_ble.py` | 初期プロトタイプ（MAVLink–BLE ブリッジ・自動旋回テスト） |
 
