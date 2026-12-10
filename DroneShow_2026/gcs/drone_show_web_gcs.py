@@ -713,13 +713,19 @@ async def start_cloudflare_tunnel(backend: DroneShowWebBackend):
             stderr=asyncio.subprocess.PIPE,
         )
 
+        recent_lines = []
+
         async def read_stream(stream):
             url_pattern = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
             while True:
                 line = await stream.readline()
                 if not line:
                     break
-                line_str = line.decode("utf-8", errors="ignore")
+                line_str = line.decode("utf-8", errors="ignore").strip()
+                if line_str:
+                    recent_lines.append(line_str)
+                    if len(recent_lines) > 10:
+                        recent_lines.pop(0)
                 match = url_pattern.search(line_str)
                 if match and not backend.public_url:
                     tunnel_url = match.group(0)
@@ -734,8 +740,17 @@ async def start_cloudflare_tunnel(backend: DroneShowWebBackend):
                         backend.public_url = fixed_url
                     await backend.broadcast({"type": "public_url", "url": backend.public_url})
 
+        async def watch_tunnel_exit():
+            rc = await proc.wait()
+            if not backend.public_url:
+                print(f"\n[WARN] Cloudflare Tunnel exited before issuing URL (code={rc}).")
+                for err_line in recent_lines[-5:]:
+                    print(f"  [cloudflared] {err_line}")
+                print()
+
         asyncio.create_task(read_stream(proc.stderr))
         asyncio.create_task(read_stream(proc.stdout))
+        asyncio.create_task(watch_tunnel_exit())
         return proc
     except Exception as e:
         print(f"[WARN] Could not start Cloudflare tunnel: {e}")
@@ -773,8 +788,11 @@ async def main():
         while True:
             await asyncio.sleep(3600)
     finally:
-        if cf_proc:
-            cf_proc.terminate()
+        if cf_proc and cf_proc.returncode is None:
+            try:
+                cf_proc.terminate()
+            except ProcessLookupError:
+                pass
 
 
 if __name__ == "__main__":
