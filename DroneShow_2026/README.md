@@ -4,6 +4,8 @@
 
 東京理科大学 宇宙クラブ（2026年度 理大祭出展企画）で開発した、屋内自律ドローンショーの機体制御ファームウェア・Web地上局（GCS）・フライトログ解析（および事前通信確認用のGazebo SITL初期環境）一式です。
 
+🎥 **実機デモ動画（YouTube）**: [**理科大生による室内自作ドローンショー｜理大祭2026 宇宙クラブ**](https://youtu.be/7yyFw58-vdY)
+
 ![System Architecture](docs/system_architecture_2026.png)
 
 ---
@@ -26,7 +28,7 @@
 | **機体制御 (Onboard)** | `Seeed XIAO nRF52840 Sense`, `ArduPilot (MAVLink)`, `Optical Flow + ToF LiDAR`, `WS2812B 16灯LED` | 自律制御・タイムライン同期（C++/Arduino）、`LOITER / ALT_HOLD / LAND` 制御、`50fps` LED演出 |
 | **独自無線 & Web地上局** | `2.4GHz ESB 独自無線`, `Python (aiohttp + WebSocket)`, `HTML5 3Dモニター`, `CSVロガー` | 低遅延コマンド送信・`10Hz` テレメトリ受信、予定経路 vs 実飛行軌跡の3D可視化、全フライトデータ自動記録 |
 | **観客スマホ配信 (4G/5G)** | `Cloudflare Tunnel`, `Cloudflare Workers`, View-Only 3D Viewer | ローカルGCSを安全にHTTPS公開し、固定QRコードから常に最新URLへリダイレクトして観覧提供 |
-| **安全設計・検証 (PDCA)** | `CH6 緊急手動介入`, `FlowQual 監視`, `1.75m 簡易ジオフェンス` | プロポ即手動復帰、暗所・床抜け時のフェイルセーフ、実機ログ解析に基づく境界引き戻し・離陸PWM最適化 |
+| **安全設計・検証 (PDCA)** | `CH6 緊急手動介入`, `FlowQual 監視`, `XIAO側 1.45〜1.75m 境界引き戻し` | プロポ即手動復帰、暗所・床抜け時のフェイルセーフ、2日目ドリフトログを受けた現地改修（後半3フライトで稼働）・離陸PWM最適化 |
 
 ---
 
@@ -44,8 +46,8 @@ DroneShow_2026/
 ### 主な設計判断（Design Rationale）
 1. **BLE から `2.4GHz ESB` 独自無線への移行**  
    初期プロトタイプ（リポジトリルートの `drone_gcs_ble.py`）では BLE を使用していましたが、通信遅延や接続安定性・同時演出同期の観点から、`XIAO nRF52840` のハードウェア機能を使った `2.4GHz ESB` 独自無線（`XIAO_DroneShow_ESB`）へ発展させました。
-2. **実機ログ解析に基づく `1.75m` 簡易ジオフェンスの実装**  
-   屋内ネット内での安全マージンを確保するため、地上局の CSV ログ（XY推定位置・高度・姿勢・PWM）を解析し、境界付近で引き戻す `1.75m` ジオフェンスおよび `FlowQual` 監視・離陸PWM最適化（`1670 → 1700`）を導入しました。
+2. **実機ログ解析に基づく `XIAO` 側 `1.45〜1.75m` 境界引き戻し制御（簡易ジオフェンス）の現地実装**  
+   ArduPilot 標準のジオフェンス（`FENCE_ENABLE=0`）は使用せず、理大祭2日目のドリフト接近ログ（`155245` Run#1：最大半径 `2.42m` で手動介入）を解析して、`XIAO` 側に離陸原点から `1.45m` 超で引き戻しを開始し `1.75m` で原点復帰を優先する `applyShowGeofence()`（および中盤ホバリング時の原点復帰）を現地実装しました。後半3フライトで実稼働し、完走時の最大半径を `1.67〜1.68m` に抑制しています（あわせて `FlowQual` 監視・離陸PWM `1670 → 1700` 最適化も導入）。
 3. **観客向け Web GCS の Read-Only 公開設計**  
    `Cloudflare Tunnel` + `Workers` による 302 リダイレクトで固定QRコード運用を実現しつつ、観客側ブラウザには操作権限を渡さない（View Only）構成としました。
 
@@ -56,14 +58,15 @@ DroneShow_2026/
 2026年11月20日〜21日の理大祭（野田キャンパス）において、地上局 CSV ログ（`gcs/flight_logs/droneshow_log_2026112*.csv` 全21本）から確認できた実施結果は以下のとおりです。
 
 - **`FULL_SHOW`（本番ショーパターン・高度 1.0m 以上）実施回数**: **計 13 回**（11/20：6回、11/21：7回）
-- **フェイルセーフ発生件数**: **全 21 本のログで 0 件**（`failsafe_rows = 0`）
+- **飛行中（`Armed = 1`）の FC フェイルセーフ発生件数**: **全 21 本のログで 0 件**（※地上待機・プロポ電源OFF時 `Armed = 0` の `Failsafe = 1` 記録を除く）
 - **標準的なショー飛行時間**: **約 115〜133 秒** / **最大到達高度**: `1.17m 〜 2.16m`
 
 ### 実機フライトログ解析（安全設計の判断根拠）
 ![Flight Log Analysis](docs/flight_analysis_20261121_164913.png)
 
 ### 実機映像 × 同時刻推定位置ログ同期（屋内ローカル座標）
-![Synced Flight and Local XY Position](docs/synced_preview_16x9.jpg)
+[![Synced Flight and Local XY Position — Click to watch on YouTube](docs/synced_preview_16x9.jpg)](https://youtu.be/7yyFw58-vdY)
+*▲ 画像クリックで YouTube 実機デモ動画（[https://youtu.be/7yyFw58-vdY](https://youtu.be/7yyFw58-vdY)）が開きます*
 
 ---
 

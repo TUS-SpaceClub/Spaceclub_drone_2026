@@ -11,7 +11,8 @@
 | `MAVLink/`, `src/` | Arduino 向け MAVLink v2 Cライブラリヘッダ |
 | `Spaceclub_drone_show.ino`, `XIAO_MAVLink_Bluetooth.ino`, `drone_gcs_ble.py` | 初期プロトタイプ（MAVLink–BLE ブリッジ・自動旋回テスト） |
 
-> ドローンショーシステムの詳細・セットアップ・実施実績については [**`DroneShow_2026/README.md`**](DroneShow_2026/README.md) を参照してください。
+> ドローンショーシステムの詳細・セットアップ・実施実績については [**`DroneShow_2026/README.md`**](DroneShow_2026/README.md) を参照してください。  
+> 🎥 **実機デモ動画（YouTube）**: [理科大生による室内自作ドローンショー｜理大祭2026 宇宙クラブ](https://youtu.be/7yyFw58-vdY)
 
 ---
 

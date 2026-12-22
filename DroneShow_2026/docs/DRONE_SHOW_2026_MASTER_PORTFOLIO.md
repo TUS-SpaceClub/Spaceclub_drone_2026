@@ -104,8 +104,8 @@
    - 旋回や前進で機体が傾くと鉛直方向の揚力が $\cos(\text{tilt})$ 倍に減少し高度落ちが発生するため、傾き角に応じて `(1.0 / cosTilt - 1.0) * 650us`（上限 `+70us`）の推力補正を自動加算。離陸時は急減速による沈み込みを防ぐため降下速度指令の下限を `-5.0 cm/s` に制限しました。
 2. **暗所・床面変化に対する `FlowQual` 適応ゲイン制御（`computePitchCmdFromTargetSpeed`）**
    - 照明演出等で `FlowQual < 45` に低下した際、ノイズが乗った速度誤差でピッチが暴れるのを防ぐため、速度比例ゲイン `speedKp` を自動で `65.0 → 15.0` へ引き下げ、フィードフォワード主体で安定飛行を継続する仕組みを実装しました（離陸移行閾値も実測に基づき `FLOW_TAKEOFF_MIN_QUALITY = 35`・離陸初期PWM `1700` に最適化）。
-3. **2段階ソフト／ハード簡易ジオフェンス（`applyShowGeofence`）**
-   - 安全ネットへの接近を防ぐため、離陸原点からの水平距離が **`1.45m`（Soft）** を超えると原点方向への引き戻し速度を徐々に加算し、**`1.75m`（Hard）** に達した場合は旋回を止めて原点復帰を優先する境界保護を実装しました。
+3. **`XIAO` 側 2段階ソフト／ハード境界引き戻し制御（簡易ジオフェンス：`applyShowGeofence`）**
+   - ArduPilot 標準のジオフェンス（`FENCE_ENABLE=0`）ではなく、理大祭2日目のドリフト接近ログ（`155245` Run#1：最大半径 `2.42m`）を受けて `XIAO` 側に現地実装した境界保護です。離陸原点からの水平距離が **`1.45m`（Soft）** を超えると原点方向への引き戻し速度を徐々に加算し、**`1.75m`（Hard）** に達した場合は旋回を止めて原点復帰を優先します（2日目後半の3フライトで実稼働し、完走時の最大半径を `1.67〜1.68m` に抑制）。
 4. **プロポ即時手動奪還・過大傾斜フェイルセーフ**
    - `CH6` スイッチOFF、非Override軸へのスティック入力検知、または機体傾斜 `25°` 超過を検知した瞬間に全 Override を解放し、パイロットの手動操縦（`ABORT_MANUAL_OVERRIDE`）へ即時移行します。
 
@@ -137,7 +137,7 @@
 野田キャンパス理大祭の2日間において、一般来場者の前で継続的な屋内自律ドローンショーを実施しました。地上局に記録された全21本のフライトログ（`DroneShow_2026/gcs/flight_logs/droneshow_log_2026112*.csv`）から確認された実績は以下のとおりです。
 
 - **本番ショー（`FULL_SHOW`・高度 `1.0m` 以上到達）実施回数**: **計 13 回**（1日目 6回 ／ 2日目 7回）
-- **フェイルセーフ発生件数**: **全 21 ログを通じて `0` 件**（`failsafe_rows = 0`）
+- **飛行中（`Armed = 1`）の FC フェイルセーフ発生件数**: **全 21 ログを通じて `0` 件**（※地上待機・プロポ電源OFF時 `Armed = 0` の記録を除く）
 - **実機映像と同時刻ログの整合検証**:
   - 11月20日 `11:02:34` 撮影の実機飛行映像（`1120-1102.mov`）と同時刻の地上局ログ（`droneshow_log_20261120_105823.csv`）を突き合わせ、空中での自律飛行から `Mode=LND` 着陸完了まで実機挙動と屋内ローカル推定軌跡が同期していることを確認しました。
 
@@ -154,7 +154,8 @@
   - 旋回制御方式の1周精度比較グラフ（パワポ用・白背景）: [real_1lap_xy_only.png](file:///./real_1lap_xy_only.png)
   - 移動速度・Yaw角速度を含む4パネル詳細比較グラフ: [real_1lap_comparison_v2.png](file:///./real_1lap_comparison_v2.png)
   - 実機フライトログ時系列解析グラフ: [flight_analysis_20261121_164913.png](file:///./flight_analysis_20261121_164913.png)
-- **映像資料（`DroneShow_2026/exports/`）**
+- **映像資料（YouTube / `DroneShow_2026/exports/`）**
+  - 公式 YouTube 公開動画: [理科大生による室内自作ドローンショー｜理大祭2026 宇宙クラブ](https://youtu.be/7yyFw58-vdY)
   - 研究インターン・英語ポートフォリオ向け 59秒版（英語字幕・担当明記）: [space_club_drone_show_59s_en_epfl.mp4](file:///C:/dev/Spaceclub_drone_show/DroneShow_2026/exports/space_club_drone_show_59s_en_epfl.mp4)
   - 日本語 制作記録 59秒版（実機×位置ログ同期入り）: [space_club_drone_show_59s_synced.mp4](file:///C:/dev/Spaceclub_drone_show/DroneShow_2026/exports/space_club_drone_show_59s_synced.mp4)
   - 日本語 予告編ショート 30秒版（9:16）: [space_club_drone_show_shorts_30s_synced.mp4](file:///C:/dev/Spaceclub_drone_show/DroneShow_2026/exports/space_club_drone_show_shorts_30s_synced.mp4)
