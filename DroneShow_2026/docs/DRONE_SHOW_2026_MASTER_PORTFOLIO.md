@@ -36,7 +36,7 @@
 ### 2.2 通信・ソフトウェア・観客配信アーキテクチャ
 
 1. **なぜ BLE から `2.4GHz ESB（Enhanced ShockBurst）` 独自無線へ移行したか**
-   - 初期試作（[drone_gcs_ble.py](file:///C:/dev/Spaceclub_drone_show/drone_gcs_ble.py)）では Bluetooth Low Energy（BLE）を使用していましたが、OS側のBLEスタック遅延・接続維持（Connection Interval）によるジッタ・会場内の多数のスマートフォンとの干渉が課題となりました。
+   - 初期試作（[drone_gcs_ble.py](../../prototypes/drone_gcs_ble.py)）では Bluetooth Low Energy（BLE）を使用していましたが、OS側のBLEスタック遅延・接続維持（Connection Interval）によるジッタ・会場内の多数のスマートフォンとの干渉が課題となりました。
    - そこで `nRF52840` の無線ペリフェラル（`NRF_RADIO`）をレジスタレベルで直接制御する **コネクションレス ESB 通信** を実装しました：
      - **周波数**: `2477 MHz`（`ESB_CHANNEL_OFFSET = 77`：一般的な2.4GHz Wi-Fiの混雑帯域を避けやすい高域チャンネルに固定）
      - **通信速度・出力**: `1 Mbps` / 送信出力 `+8 dBm` / 最大ペイロード `128 byte` / ハードウェア 16bit CRC（`0x11021`）
